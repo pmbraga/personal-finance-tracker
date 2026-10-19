@@ -1,0 +1,263 @@
+"""
+server.py - the web app: a small API plus the screen (ui/index.html).
+
+    python backend/server.py          then open  http://127.0.0.1:8000
+    python backend/server.py --dev    same, but the page refreshes itself when you save
+                                      frontend/index.html, and the server restarts when you
+                                      save a .py file (for when you are editing the app)
+
+It only listens on your own computer (127.0.0.1), so nobody else can see your data.
+It reads and writes the same transaction_db.db as the other scripts. Run db_builder.py and
+categorise.py first so there is something to show.
+
+WHAT THE API OFFERS (the screen uses these; you can also open them in a browser)
+    GET   /api/meta                  categories, accounts, years, how many are uncategorised
+    GET   /api/pnl?year=2026         the profit & loss table, as numbers
+    GET   /api/transactions?...      the raw transactions, with filters and paging
+    PATCH /api/transactions/{id}     change one transaction's category (a manual label)
+    POST  /api/recategorise          re-apply rules.json and transfer detection
+
+All money is sent as whole pence. Spending is negative, income is positive.
+"""
+import argparse
+import json
+import os
+import sqlite3
+import time
+from collections import defaultdict
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Optional
+
+import uvicorn
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, HTMLResponse
+from pydantic import BaseModel
+
+import categorise
+from categorise import (BANK_MAP_FILE, CATEGORIES_FILE, DB_FILE, PROJECT_ROOT, RULES_FILE, TRANSFER_GROUP,
+                        clean_merchant, ensure_schema, find_category, load_categories, set_manual)
+
+UI_FILE = PROJECT_ROOT / "frontend" / "index.html"
+INCOME_GROUP = "Income"          # shown at the top of the P&L
+FIXED_GROUPS = {"Bills"}         # summed into "Total Fixed Expenses"; all other groups are discretionary
+UNCATEGORISED = "__none__"       # filter value meaning "no category yet"
+SORTS = {"date_desc": "date DESC, rowid DESC", "date_asc": "date ASC, rowid ASC",
+         "amount_asc": "amount_pence ASC",       # biggest spending first
+         "amount_desc": "amount_pence DESC"}     # biggest income first
+
+
+# Development mode only: added to the page so it reloads itself when the version changes
+DEV_SCRIPT = """<script>
+(() => { let last; setInterval(async () => {
+  try { const v = (await (await fetch('/api/dev/version')).json()).version;
+        if (last && v !== last) location.reload(); last = v; } catch (e) {}   // server restarting: try again
+}, 700); })();
+</script>
+"""
+
+
+class CategoryUpdate(BaseModel):
+    category: Optional[str] = None       # null/empty = remove my label and go back to automatic
+    apply_to_merchant: bool = False      # also label other uncategorised ones from the same merchant
+
+
+def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULES_FILE,
+               bank_map_file=BANK_MAP_FILE, dev=False):
+    app = FastAPI(title="Finance")
+    started = time.time_ns()     # changes whenever the server restarts
+
+    @contextmanager
+    def db():
+        if not Path(db_file).exists():
+            raise HTTPException(503, f"{db_file} not found. Run db_builder.py first.")
+        con = sqlite3.connect(db_file)
+        con.row_factory = sqlite3.Row
+        try:
+            try:
+                ensure_schema(con)
+                con.commit()
+            except RuntimeError as e:
+                raise HTTPException(503, str(e))
+            yield con
+        finally:
+            con.close()
+
+    def groups():                       # {"Bills": ["Rent", ...], ...} in file order
+        with open(categories_file, encoding="utf-8") as f:
+            return json.load(f)
+
+    def coverage(con):
+        total, uncategorised = con.execute(
+            "SELECT COUNT(*), SUM(category IS NULL) FROM transactions").fetchone()
+        return {"total": total, "uncategorised": uncategorised or 0}
+
+    def fetch(con, txn_id):
+        row = con.execute("SELECT txn_id, date, account, description, amount_pence, category, "
+                          "category_source AS source, bank_category, misc "
+                          "FROM transactions WHERE txn_id = ?", (txn_id,)).fetchone()
+        return dict(row) if row else None
+
+    @app.get("/")
+    def home():
+        # "no-cache": the browser always checks for a newer copy, so a plain refresh shows your edits
+        if not dev:
+            return FileResponse(UI_FILE, headers={"Cache-Control": "no-cache"})
+        html = UI_FILE.read_text(encoding="utf-8").replace("</body>", DEV_SCRIPT + "</body>")
+        return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+    if dev:
+        @app.get("/api/dev/version")
+        def dev_version():       # changes when index.html is saved or the server restarts
+            return {"version": f"{UI_FILE.stat().st_mtime_ns}-{started}"}
+
+    @app.get("/api/meta")
+    def meta():
+        with db() as con:
+            return {
+                "groups": [{"group": g, "categories": names} for g, names in groups().items()],
+                "accounts": [r[0] for r in con.execute("SELECT DISTINCT account FROM transactions ORDER BY 1")],
+                "years": [int(r[0]) for r in con.execute(
+                    "SELECT DISTINCT substr(date, 1, 4) FROM transactions ORDER BY 1 DESC")],
+                "coverage": coverage(con),
+            }
+
+    @app.get("/api/pnl")
+    def pnl(year: Optional[int] = None):
+        known = load_categories(categories_file)
+        with db() as con:
+            years = [int(r[0]) for r in con.execute(
+                "SELECT DISTINCT substr(date, 1, 4) FROM transactions ORDER BY 1 DESC")]
+            year = year or (years[0] if years else 2026)
+            rows = con.execute("SELECT substr(date, 6, 2), category, SUM(amount_pence) FROM transactions "
+                               "WHERE substr(date, 1, 4) = ? GROUP BY 1, 2", (str(year),)).fetchall()
+            cov = coverage(con)
+
+        by_category = defaultdict(lambda: [0] * 12)
+        uncategorised, unrecognised = [0] * 12, [0] * 12
+        for month, category, total in rows:
+            i = int(month) - 1
+            if category is None:
+                uncategorised[i] += total
+            elif category in known:
+                by_category[category][i] += total
+            else:
+                unrecognised[i] += total      # a category that is not in categories.json
+
+        def add(arrays):                      # element-wise sum of several 12-month lists
+            return [sum(v) for v in zip(*arrays)] if arrays else [0] * 12
+
+        def line(months):
+            return {"months": months, "total": sum(months)}
+
+        sections = []
+        for group, names in groups().items():
+            if group == TRANSFER_GROUP:
+                continue
+            sections.append({
+                "group": group, "kind": "income" if group == INCOME_GROUP else "expense",
+                "fixed": group in FIXED_GROUPS,
+                "rows": [{"category": n, **line(by_category[n])} for n in names],
+                "total": line(add([by_category[n] for n in names]))})
+
+        def total_of(pick):
+            return line(add([s["total"]["months"] for s in sections if pick(s)]))
+
+        fixed = total_of(lambda s: s["kind"] == "expense" and s["fixed"])
+        discretionary = total_of(lambda s: s["kind"] == "expense" and not s["fixed"])
+        income = total_of(lambda s: s["kind"] == "income")
+        expenses = line(add([fixed["months"], discretionary["months"]]))
+        transfers = line(add([by_category[n] for n in groups().get(TRANSFER_GROUP, [])]))
+        return {
+            "year": year, "years": years, "sections": sections, "coverage": cov,
+            "totals": {"income": income, "fixed": fixed, "discretionary": discretionary,
+                       "expenses": expenses, "uncategorised": line(uncategorised),
+                       "unrecognised": line(unrecognised), "transfers": transfers,
+                       "net": line(add([income["months"], expenses["months"], uncategorised, unrecognised]))},
+        }
+
+    @app.get("/api/transactions")
+    def transactions(search: str = "", account: str = "", month: str = "", category: str = "",
+                     sort: str = "date_desc", limit: int = 100, offset: int = 0):
+        where, params = [], []
+        if search:
+            like = f"%{search.lower()}%"
+            where.append("(LOWER(description) LIKE ? OR LOWER(COALESCE(merchant, '')) LIKE ?)")
+            params += [like, like]
+        if account:
+            where.append("account = ?")
+            params.append(account)
+        if month:
+            where.append("substr(date, 1, 7) = ?")
+            params.append(month)
+        if category == UNCATEGORISED:
+            where.append("category IS NULL")
+        elif category:
+            where.append("category = ?")
+            params.append(category)
+        clause = ("WHERE " + " AND ".join(where)) if where else ""
+        limit = max(1, min(limit, 500))
+        with db() as con:
+            total = con.execute(f"SELECT COUNT(*) FROM transactions {clause}", params).fetchone()[0]
+            rows = con.execute(
+                f"SELECT txn_id, date, account, description, amount_pence, category, "
+                f"category_source AS source, bank_category, misc FROM transactions {clause} "
+                f"ORDER BY {SORTS.get(sort, SORTS['date_desc'])} LIMIT ? OFFSET ?",
+                params + [limit, max(0, offset)]).fetchall()
+        return {"total": total, "rows": [dict(r) for r in rows]}
+
+    @app.patch("/api/transactions/{txn_id}")
+    def set_category(txn_id: str, body: CategoryUpdate):
+        categories = load_categories(categories_file)
+        with db() as con:
+            target = fetch(con, txn_id)
+            if target is None:
+                raise HTTPException(404, "No such transaction")
+            if body.category:
+                canonical = find_category(body.category, categories)
+                if canonical is None:
+                    raise HTTPException(422, f"'{body.category}' is not in categories.json")
+                ids = [txn_id]
+                if body.apply_to_merchant:
+                    # same cleaned merchant, same direction (in/out), and still uncategorised
+                    merchant, incoming = clean_merchant(target["description"]), target["amount_pence"] > 0
+                    ids += [r["txn_id"] for r in con.execute(
+                        "SELECT txn_id, description, amount_pence FROM transactions "
+                        "WHERE category IS NULL AND txn_id != ?", (txn_id,))
+                        if clean_merchant(r["description"]) == merchant and (r["amount_pence"] > 0) == incoming]
+                set_manual(con, ids, canonical, categories)
+            else:
+                ids = [txn_id]
+                with con:
+                    con.execute("UPDATE transactions SET category = NULL, category_source = NULL, "
+                                "matched_rule = NULL WHERE txn_id = ?", (txn_id,))
+        if not body.category:   # fall back to whatever the rules say about it
+            categorise.run(db_file, categories_file, rules_file, bank_map_file, verbose=False)
+        with db() as con:
+            return {"updated": len(ids), "transaction": fetch(con, txn_id), "coverage": coverage(con)}
+
+    @app.post("/api/recategorise")
+    def recategorise():
+        stats = categorise.run(db_file, categories_file, rules_file, bank_map_file, verbose=False)
+        with db() as con:
+            return {"by_source": stats["by_source"], "transfer_pairs": stats["transfer_pairs"],
+                    "coverage": coverage(con)}
+
+    return app
+
+
+app = create_app(dev=os.environ.get("FINANCE_DEV") == "1")
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Run the finance app")
+    parser.add_argument("--dev", action="store_true",
+                        help="auto-refresh the page and restart the server when files are saved")
+    args = parser.parse_args()
+    print("Open http://127.0.0.1:8000 in your browser (Ctrl+C to stop)")
+    if args.dev:
+        os.environ["FINANCE_DEV"] = "1"       # read by the restarted server process above
+        here = str(Path(__file__).resolve().parent)
+        uvicorn.run("server:app", app_dir=here, reload=True, reload_dirs=[here],
+                    host="127.0.0.1", port=8000, log_level="warning")
+    else:
+        uvicorn.run(app, host="127.0.0.1", port=8000, log_level="warning")
