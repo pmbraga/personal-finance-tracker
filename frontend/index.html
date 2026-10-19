@@ -1,0 +1,473 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Finance Dashboard</title>
+  <style>
+    :root {
+      --bg: #fff;
+      --fg: #1c1c1e;
+      --muted: #6b7280;
+      --line: #e5e7eb;
+      --head: #f3f4f6;
+      --sub: #f9fafb;
+      --accent: #2563eb;
+      --neg: #b91c1c;
+      --pos: #15803d;
+      --warn: #fef3c7
+    }
+
+    @media (prefers-color-scheme:dark) {
+      :root {
+        --bg: #111318;
+        --fg: #e5e7eb;
+        --muted: #9ca3af;
+        --line: #2a2f3a;
+        --head: #1b1f27;
+        --sub: #161a21;
+        --accent: #60a5fa;
+        --neg: #f87171;
+        --pos: #4ade80;
+        --warn: #3b3320
+      }
+    }
+
+    * {
+      box-sizing: border-box
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font: 14px/1.4 system-ui, sans-serif
+    }
+
+    header {
+      display: flex;
+      gap: 16px;
+      align-items: center;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--line);
+      flex-wrap: wrap
+    }
+
+    h1 {
+      font-size: 16px;
+      margin: 0
+    }
+
+    nav {
+      display: flex;
+      gap: 4px
+    }
+
+    button,
+    select,
+    input {
+      font: inherit;
+      color: inherit;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 5px 9px
+    }
+
+    button {
+      cursor: pointer
+    }
+
+    button.tab.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff
+    }
+
+    .status {
+      margin-left: auto;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      color: var(--muted)
+    }
+
+    main {
+      padding: 12px 16px
+    }
+
+    .bar {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+      margin-bottom: 10px
+    }
+
+    .wrap {
+      overflow-x: auto;
+      border: 1px solid var(--line);
+      border-radius: 8px
+    }
+
+    table {
+      border-collapse: collapse;
+      width: 100%
+    }
+
+    th,
+    td {
+      padding: 4px 10px;
+      white-space: nowrap;
+      border-bottom: 1px solid var(--line);
+      text-align: left
+    }
+
+    thead th {
+      background: var(--head);
+      position: sticky;
+      top: 0
+    }
+
+    .n {
+      text-align: right;
+      font-variant-numeric: tabular-nums
+    }
+
+    .neg {
+      color: var(--neg)
+    }
+
+    .pos {
+      color: var(--pos)
+    }
+
+    #pnlTable th:first-child {
+      position: sticky;
+      left: 0;
+      background: var(--bg);
+      min-width: 210px
+    }
+
+    #pnlTable thead th:first-child {
+      background: var(--head)
+    }
+
+    tr.group th,
+    tr.group td {
+      background: var(--head);
+      font-weight: 600;
+      cursor: pointer
+    }
+
+    tr.cat th {
+      padding-left: 26px;
+      font-weight: 400
+    }
+
+    tr.cat td[data-cat] {
+      cursor: pointer
+    }
+
+    tr.cat td[data-cat]:hover {
+      background: var(--sub);
+      text-decoration: underline
+    }
+
+    tr.total th,
+    tr.total td {
+      font-weight: 700;
+      border-top: 2px solid var(--fg)
+    }
+
+    tr.warn th,
+    tr.warn td {
+      background: var(--warn);
+      cursor: pointer
+    }
+
+    tr.memo th,
+    tr.memo td {
+      color: var(--muted);
+      font-size: 12px
+    }
+
+    .ytd {
+      font-weight: 600;
+      border-left: 1px solid var(--line)
+    }
+
+    td.desc {
+      max-width: 420px;
+      overflow: hidden;
+      text-overflow: ellipsis
+    }
+
+    select.cat {
+      min-width: 170px
+    }
+
+    select.cat.empty {
+      background: var(--warn)
+    }
+
+    .badge {
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 9px;
+      background: var(--head);
+      color: var(--muted)
+    }
+
+    .badge.manual {
+      background: var(--accent);
+      color: #fff
+    }
+
+    .badge.rule {
+      background: #dcfce7;
+      color: #166534
+    }
+
+    .badge.transfer {
+      background: #e0e7ff;
+      color: #3730a3
+    }
+
+    .badge.bank_map {
+      background: #fef9c3;
+      color: #854d0e
+    }
+
+    #toast {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--fg);
+      color: var(--bg);
+      padding: 8px 14px;
+      border-radius: 8px;
+      opacity: 0;
+      transition: opacity .2s;
+      pointer-events: none
+    }
+
+    #toast.show {
+      opacity: .95
+    }
+
+    .err {
+      color: var(--neg);
+      padding: 20px
+    }
+  </style>
+</head>
+
+<body>
+  <header>
+    <h1>Finance Dashboard</h1>
+    <nav>
+      <button class="tab" data-tab="dash">Dashboard</button>
+      <button class="tab active" data-tab="pnl">P&amp;L</button>
+      <button class="tab active" data-tab="bs">Balance Sheet</button>
+      <button class="tab" data-tab="vis">Visualisations</button>
+      <button class="tab" data-tab="sav">Savings</button>
+      <button class="tab" data-tab="tx">Transactions</button>
+    </nav>
+    <div class="status">
+      <span id="cov"></span>
+      <button id="rerun" title="Re-apply rules.json and transfer detection. Your manual labels are kept.">Re-run
+        rules</button>
+    </div>
+  </header>
+  <main>
+    <section id="pnl">
+      <div class="bar"><label>Year <select id="year"></select></label>
+        <span style="color:var(--muted)">Click a group to collapse it. Click an amount to see its transactions.</span>
+      </div>
+      <div class="wrap">
+        <table id="pnlTable"></table>
+      </div>
+    </section>
+    <section id="tx" hidden>
+      <div class="bar">
+        <input id="search" type="search" placeholder="Search description…" size="22">
+        <select id="account">
+          <option value="">All accounts</option>
+        </select>
+        <input id="month" type="month" title="Month">
+        <select id="category"></select>
+        <select id="sort">
+          <option value="date_desc">Newest first</option>
+          <option value="date_asc">Oldest first</option>
+          <option value="amount_asc">Biggest spending first</option>
+          <option value="amount_desc">Biggest income first</option>
+        </select>
+        <button id="clear">Clear filters</button>
+      </div>
+      <div class="bar">
+        <label><input type="checkbox" id="bulk"> When I label one, also label the other <b>uncategorised</b>
+          transactions from the same merchant (same direction)</label>
+      </div>
+      <div class="wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Account</th>
+              <th>Description</th>
+              <th class="n">Amount</th>
+              <th>Category</th>
+              <th>Set by</th>
+            </tr>
+          </thead>
+          <tbody id="txBody"></tbody>
+        </table>
+      </div>
+      <div class="bar" style="margin-top:10px">
+        <button id="prev">← Previous</button><span id="pageInfo"></span><button id="next">Next →</button>
+      </div>
+    </section>
+  </main>
+  <div id="toast"></div>
+  <script>
+    const $ = s => document.querySelector(s);
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const num = p => (Math.abs(p) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const money = p => p === 0 ? '–' : (p < 0 ? `(${num(p)})` : num(p));   // spending in brackets, like your sheet
+    const NONE = '__none__';
+    let meta, year, catOptions = '', pnlDirty = true, txLoaded = false;
+    const T = { search: '', account: '', month: '', category: '', sort: 'date_desc', offset: 0, limit: 100 };
+
+    async function api(url, opts) {
+      const r = await fetch(url, opts);
+      if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch { } throw new Error(m); }
+      return r.json();
+    }
+    function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2200); }
+    function setCoverage(c) { $('#cov').textContent = `${c.uncategorised.toLocaleString()} of ${c.total.toLocaleString()} transactions uncategorised`; }
+
+    /* ---------- P&L tab ---------- */
+    const cells = (line, cat) =>
+      line.months.map((v, i) => `<td class="n ${v < 0 ? 'neg' : ''}"${cat !== undefined ? ` data-cat="${esc(cat)}" data-m="${i}"` : ''}>${money(v)}</td>`).join('')
+      + `<td class="n ytd ${line.total < 0 ? 'neg' : ''}">${money(line.total)}</td>`;
+    const tr = (cls, label, line, cat) => `<tr class="${cls}"><th>${esc(label)}</th>${cells(line, cat)}</tr>`;
+
+    function renderPnl(d) {
+      let g = 0, h = `<thead><tr><th>${d.year}</th>${MONTHS.map(m => `<th class="n">${m}</th>`).join('')}<th class="n">Year to date</th></tr></thead><tbody>`;
+      const section = s => {
+        const id = 'g' + g++;
+        h += `<tr class="group" data-g="${id}"><th>▾ ${esc(s.group)}</th>${cells(s.total)}</tr>`;
+        s.rows.forEach(r => h += tr('cat ' + id, r.category, r, r.category));
+      };
+      const T = d.totals, exp = d.sections.filter(s => s.kind === 'expense');
+      d.sections.filter(s => s.kind === 'income').forEach(section);
+      exp.filter(s => s.fixed).forEach(section);
+      h += tr('total', 'Total Fixed Expenses', T.fixed);
+      exp.filter(s => !s.fixed).forEach(section);
+      h += tr('total', 'Total Discretionary Expenses', T.discretionary);
+      h += tr('total', 'Total Expenses', T.expenses);
+      h += tr('warn', 'Uncategorised', T.uncategorised, NONE);
+      if (T.unrecognised.total !== 0) h += tr('warn', 'Category not in categories.json', T.unrecognised);
+      h += tr('total', 'Net cash flow (income + expenses + uncategorised)', T.net);
+      h += tr('memo', 'Transfers between accounts (excluded above, should be near zero)', T.transfers);
+      $('#pnlTable').innerHTML = h + '</tbody>';
+    }
+    async function loadPnl() {
+      const d = await api('/api/pnl?year=' + year);
+      renderPnl(d); setCoverage(d.coverage); pnlDirty = false;
+    }
+    $('#pnlTable').addEventListener('click', e => {
+      const group = e.target.closest('tr.group');
+      if (group) { document.querySelectorAll('.' + group.dataset.g).forEach(r => r.hidden = !r.hidden); return; }
+      const td = e.target.closest('td[data-cat]');
+      if (td) openTx({ category: td.dataset.cat, month: td.dataset.cat === NONE ? '' : `${year}-${String(+td.dataset.m + 1).padStart(2, '0')}` });
+    });
+
+    /* ---------- Transactions tab ---------- */
+    async function loadTx() {
+      const d = await api('/api/transactions?' + new URLSearchParams(T));
+      $('#txBody').innerHTML = d.rows.map(r => `
+    <tr data-id="${esc(r.txn_id)}">
+      <td>${esc(r.date)}</td><td>${esc(r.account)}</td>
+      <td class="desc" title="${esc(r.misc || '')}">${esc(r.description)}</td>
+      <td class="n ${r.amount_pence < 0 ? 'neg' : 'pos'}">${r.amount_pence < 0 ? '-' : ''}${num(r.amount_pence)}</td>
+      <td><select class="cat ${r.category ? '' : 'empty'}" data-v="${esc(r.category || '')}">${catOptions}</select></td>
+      <td><span class="badge ${r.source || ''}">${esc(r.source || '–')}</span></td>
+    </tr>`).join('') || '<tr><td colspan="6" style="padding:16px;color:var(--muted)">No transactions match.</td></tr>';
+      document.querySelectorAll('#txBody select.cat').forEach(s => {
+        if (s.dataset.v && ![...s.options].some(o => o.value === s.dataset.v))
+          s.add(new Option(s.dataset.v + ' (not in categories.json)', s.dataset.v));
+        s.value = s.dataset.v;
+      });
+      const from = d.total ? T.offset + 1 : 0, to = T.offset + d.rows.length;
+      $('#pageInfo').textContent = `${from}–${to} of ${d.total.toLocaleString()}`;
+      $('#prev').disabled = T.offset === 0; $('#next').disabled = to >= d.total;
+      txLoaded = true;
+    }
+    async function save(sel) {
+      const row = sel.closest('tr'), value = sel.value;
+      try {
+        const r = await api('/api/transactions/' + encodeURIComponent(row.dataset.id), {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ category: value || null, apply_to_merchant: $('#bulk').checked && !!value })
+        });
+        pnlDirty = true; setCoverage(r.coverage);
+        if (r.updated > 1 || !value) { await loadTx(); toast(r.updated > 1 ? `Labelled ${r.updated} transactions` : 'Back to automatic'); }
+        else {
+          const src = r.transaction.source;
+          const b = row.querySelector('.badge'); b.textContent = src || '–'; b.className = 'badge ' + (src || '');
+          sel.classList.toggle('empty', !r.transaction.category); toast('Saved');
+        }
+      } catch (e) { alert(e.message); await loadTx(); }
+    }
+    $('#txBody').addEventListener('change', e => { if (e.target.matches('select.cat')) save(e.target); });
+
+    const filters = { search: '#search', account: '#account', month: '#month', category: '#category', sort: '#sort' };
+    function syncControls() { for (const [k, sel] of Object.entries(filters)) $(sel).value = T[k]; }
+    function openTx(f) { Object.assign(T, { search: '', account: '', month: '', category: '', offset: 0 }, f); syncControls(); showTab('tx'); }
+    let timer;
+    for (const [k, sel] of Object.entries(filters))
+      $(sel).addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { T[k] = $(sel).value; T.offset = 0; loadTx(); }, k === 'search' ? 250 : 0); });
+    $('#clear').onclick = () => { Object.assign(T, { search: '', account: '', month: '', category: '', offset: 0 }); syncControls(); loadTx(); };
+    $('#prev').onclick = () => { T.offset = Math.max(0, T.offset - T.limit); loadTx(); };
+    $('#next').onclick = () => { T.offset += T.limit; loadTx(); };
+
+    /* ---------- shell ---------- */
+    function showTab(name) {
+      document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+      $('#pnl').hidden = name !== 'pnl'; $('#tx').hidden = name !== 'tx';
+      if (name === 'pnl' && pnlDirty) loadPnl().catch(e => alert(e.message));
+      if (name === 'tx') loadTx().catch(e => alert(e.message));
+    }
+    document.querySelectorAll('.tab').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+    $('#year').onchange = () => { year = +$('#year').value; loadPnl(); };
+    $('#rerun').onclick = async () => {
+      try {
+        const r = await api('/api/recategorise', { method: 'POST' });
+        setCoverage(r.coverage); pnlDirty = true; toast('Rules re-applied');
+        showTab($('#pnl').hidden ? 'tx' : 'pnl');
+      } catch (e) { alert(e.message); }
+    };
+
+    (async function init() {
+      try {
+        meta = await api('/api/meta');
+        year = meta.years[0];
+        $('#year').innerHTML = meta.years.map(y => `<option>${y}</option>`).join('');
+        $('#account').innerHTML += meta.accounts.map(a => `<option>${esc(a)}</option>`).join('');
+        catOptions = '<option value="">— uncategorised —</option>' + meta.groups.map(g =>
+          `<optgroup label="${esc(g.group)}">${g.categories.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</optgroup>`).join('');
+        $('#category').innerHTML = `<option value="">All categories</option><option value="${NONE}">Uncategorised only</option>` +
+          meta.groups.map(g => `<optgroup label="${esc(g.group)}">${g.categories.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</optgroup>`).join('');
+        setCoverage(meta.coverage); syncControls();
+        await loadPnl();
+      } catch (e) { $('main').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+    })();
+  </script>
+</body>
+
+</html>
