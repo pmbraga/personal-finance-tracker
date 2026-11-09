@@ -16,7 +16,13 @@
       --accent: #2563eb;
       --neg: #b91c1c;
       --pos: #15803d;
-      --warn: #fef3c7
+      --warn: #fef3c7;
+      --rule-bg: #dcfce7;
+      --rule-fg: #166534;
+      --tr-bg: #e0e7ff;
+      --tr-fg: #3730a3;
+      --bank-bg: #fef9c3;
+      --bank-fg: #854d0e
     }
 
     @media (prefers-color-scheme:dark) {
@@ -30,7 +36,13 @@
         --accent: #60a5fa;
         --neg: #f87171;
         --pos: #4ade80;
-        --warn: #3b3320
+        --warn: #3b3320;
+        --rule-bg: #14301f;
+        --rule-fg: #86efac;
+        --tr-bg: #1e2246;
+        --tr-fg: #a5b4fc;
+        --bank-bg: #3a3214;
+        --bank-fg: #fde68a
       }
     }
 
@@ -42,21 +54,24 @@
       margin: 0;
       background: var(--bg);
       color: var(--fg);
-      font: 14px/1.4 system-ui, sans-serif
+      font: 14px/1.45 system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased
     }
 
     header {
       display: flex;
       gap: 16px;
       align-items: center;
-      padding: 10px 16px;
+      padding: 14px 24px;
       border-bottom: 1px solid var(--line);
       flex-wrap: wrap
     }
 
     h1 {
-      font-size: 16px;
-      margin: 0
+      font-size: 17px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+      margin: 0 8px 0 0
     }
 
     nav {
@@ -94,7 +109,7 @@
     }
 
     main {
-      padding: 12px 16px
+      padding: 20px 24px 32px
     }
 
     .bar {
@@ -102,7 +117,7 @@
       gap: 8px;
       align-items: center;
       flex-wrap: wrap;
-      margin-bottom: 10px
+      margin-bottom: 14px
     }
 
     .wrap {
@@ -118,7 +133,7 @@
 
     th,
     td {
-      padding: 4px 10px;
+      padding: 6px 12px;
       white-space: nowrap;
       border-bottom: 1px solid var(--line);
       text-align: left
@@ -162,7 +177,7 @@
     }
 
     tr.cat th {
-      padding-left: 26px;
+      padding-left: 28px;
       font-weight: 400
     }
 
@@ -191,6 +206,25 @@
     tr.memo td {
       color: var(--muted);
       font-size: 12px
+    }
+
+    tr.sep th {
+      padding-top: 18px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+      color: var(--muted);
+      border-bottom: none
+    }
+
+    #txBody tr:hover td {
+      background: var(--sub)
+    }
+
+    button.tab:disabled {
+      opacity: .45;
+      cursor: not-allowed
     }
 
     .ytd {
@@ -226,18 +260,18 @@
     }
 
     .badge.rule {
-      background: #dcfce7;
-      color: #166534
+      background: var(--rule-bg);
+      color: var(--rule-fg)
     }
 
     .badge.transfer {
-      background: #e0e7ff;
-      color: #3730a3
+      background: var(--tr-bg);
+      color: var(--tr-fg)
     }
 
     .badge.bank_map {
-      background: #fef9c3;
-      color: #854d0e
+      background: var(--bank-bg);
+      color: var(--bank-fg)
     }
 
     #toast {
@@ -269,11 +303,11 @@
   <header>
     <h1>Materiality</h1>
     <nav>
-      <button class="tab" data-tab="dash">Dashboard</button>
+      <button class="tab" data-tab="dash" disabled title="Coming soon">Dashboard</button>
       <button class="tab active" data-tab="pnl">P&amp;L</button>
-      <button class="tab active" data-tab="bs">Balance Sheet</button>
-      <button class="tab" data-tab="vis">Visualisations</button>
-      <button class="tab" data-tab="sav">Savings</button>
+      <button class="tab" data-tab="bs" disabled title="Coming soon">Balance Sheet</button>
+      <button class="tab" data-tab="vis" disabled title="Coming soon">Visualisations</button>
+      <button class="tab" data-tab="sav" disabled title="Coming soon">Savings</button>
       <button class="tab" data-tab="tx">Transactions</button>
     </nav>
     <div class="status">
@@ -339,6 +373,11 @@
     const num = p => (Math.abs(p) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const money = p => p === 0 ? '–' : (p < 0 ? `(${num(p)})` : num(p));   // spending in brackets, like your sheet
     const NONE = '__none__';
+    // Account keys are lower-case in the database; show them tidily. Add overrides here as needed.
+    const ACCOUNT_NAMES = { amex: 'Amex', trading212: 'Trading 212' };
+    const accountName = a => ACCOUNT_NAMES[a] || a.charAt(0).toUpperCase() + a.slice(1);
+    const SOURCE_NAMES = { manual: 'manual', transfer: 'transfer', rule: 'rule', bank_map: 'bank' };
+    const sourceName = s => SOURCE_NAMES[s] || s || '–';
     let meta, year, catOptions = '', pnlDirty = true, txLoaded = false;
     const T = { search: '', account: '', month: '', category: '', sort: 'date_desc', offset: 0, limit: 100 };
 
@@ -370,10 +409,12 @@
       exp.filter(s => !s.fixed).forEach(section);
       h += tr('total', 'Total Discretionary Expenses', T.discretionary);
       h += tr('total', 'Total Expenses', T.expenses);
-      h += tr('warn', 'Uncategorised', T.uncategorised, NONE);
+      h += tr('total', 'Net cash flow (income + expenses)', T.net);
+      // Everything below is shown for checking only and is NOT included in any total above
+      h += `<tr class="sep"><th colspan="14">Not included in the totals above</th></tr>`;
+      h += tr('warn', 'Uncategorised (still to label)', T.uncategorised, NONE);
       if (T.unrecognised.total !== 0) h += tr('warn', 'Category not in categories.json', T.unrecognised);
-      h += tr('total', 'Net cash flow (income + expenses + uncategorised)', T.net);
-      h += tr('memo', 'Transfers between accounts (excluded above, should be near zero)', T.transfers);
+      h += tr('memo', 'Transfers between accounts (should be near zero)', T.transfers);
       $('#pnlTable').innerHTML = h + '</tbody>';
     }
     async function loadPnl() {
@@ -384,7 +425,7 @@
       const group = e.target.closest('tr.group');
       if (group) { document.querySelectorAll('.' + group.dataset.g).forEach(r => r.hidden = !r.hidden); return; }
       const td = e.target.closest('td[data-cat]');
-      if (td) openTx({ category: td.dataset.cat, month: td.dataset.cat === NONE ? '' : `${year}-${String(+td.dataset.m + 1).padStart(2, '0')}` });
+      if (td) openTx({ category: td.dataset.cat, month: `${year}-${String(+td.dataset.m + 1).padStart(2, '0')}` });
     });
 
     /* ---------- Transactions tab ---------- */
@@ -392,11 +433,11 @@
       const d = await api('/api/transactions?' + new URLSearchParams(T));
       $('#txBody').innerHTML = d.rows.map(r => `
     <tr data-id="${esc(r.txn_id)}">
-      <td>${esc(r.date)}</td><td>${esc(r.account)}</td>
+      <td>${esc(r.date)}</td><td>${esc(accountName(r.account))}</td>
       <td class="desc" title="${esc(r.misc || '')}">${esc(r.description)}</td>
       <td class="n ${r.amount_pence < 0 ? 'neg' : 'pos'}">${r.amount_pence < 0 ? '-' : ''}${num(r.amount_pence)}</td>
       <td><select class="cat ${r.category ? '' : 'empty'}" data-v="${esc(r.category || '')}">${catOptions}</select></td>
-      <td><span class="badge ${r.source || ''}">${esc(r.source || '–')}</span></td>
+      <td><span class="badge ${r.source || ''}">${esc(sourceName(r.source))}</span></td>
     </tr>`).join('') || '<tr><td colspan="6" style="padding:16px;color:var(--muted)">No transactions match.</td></tr>';
       document.querySelectorAll('#txBody select.cat').forEach(s => {
         if (s.dataset.v && ![...s.options].some(o => o.value === s.dataset.v))
@@ -419,7 +460,7 @@
         if (r.updated > 1 || !value) { await loadTx(); toast(r.updated > 1 ? `Labelled ${r.updated} transactions` : 'Back to automatic'); }
         else {
           const src = r.transaction.source;
-          const b = row.querySelector('.badge'); b.textContent = src || '–'; b.className = 'badge ' + (src || '');
+          const b = row.querySelector('.badge'); b.textContent = sourceName(src); b.className = 'badge ' + (src || '');
           sel.classList.toggle('empty', !r.transaction.category); toast('Saved');
         }
       } catch (e) { alert(e.message); await loadTx(); }
@@ -458,7 +499,7 @@
         meta = await api('/api/meta');
         year = meta.years[0];
         $('#year').innerHTML = meta.years.map(y => `<option>${y}</option>`).join('');
-        $('#account').innerHTML += meta.accounts.map(a => `<option>${esc(a)}</option>`).join('');
+        $('#account').innerHTML += meta.accounts.map(a => `<option value="${esc(a)}">${esc(accountName(a))}</option>`).join('');
         catOptions = '<option value="">— uncategorised —</option>' + meta.groups.map(g =>
           `<optgroup label="${esc(g.group)}">${g.categories.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</optgroup>`).join('');
         $('#category').innerHTML = `<option value="">All categories</option><option value="${NONE}">Uncategorised only</option>` +
