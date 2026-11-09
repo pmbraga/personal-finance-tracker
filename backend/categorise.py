@@ -55,9 +55,9 @@ CATEGORIES_FILE = CONFIG_DIR / "categories.json"
 RULES_FILE = CONFIG_DIR / "rules.json"
 BANK_MAP_FILE = CONFIG_DIR / "bank_category_map.json"
 
-TRANSFER_CATEGORY = "Between accounts"   # given to automatically detected transfers
+TRANSFER_CATEGORY = "Between accounts"   # given to automatically detected transfers (any capitalisation
+                                         # in categories.json is fine; its group is excluded from spending)
 TRANSFER_WINDOW_DAYS = 4                 # how far apart the two halves of a transfer may be
-TRANSFER_GROUP = "Transfers"             # the group excluded from spending figures
 
 # Columns this script adds to the transactions table (db_builder.py doesn't need to know)
 NEW_COLUMNS = {"merchant": "TEXT", "category_source": "TEXT", "matched_rule": "TEXT"}
@@ -90,6 +90,20 @@ def find_category(name, categories):
     """Case-insensitive lookup. Returns the category as spelled in categories.json, or None."""
     wanted = str(name).strip().lower()
     return next((c for c in categories if c.lower() == wanted), None)
+
+
+def transfer_category(categories):
+    """The transfer category as spelled in categories.json, or a clear error if it is missing."""
+    canonical = find_category(TRANSFER_CATEGORY, categories)
+    if canonical is None:
+        raise ValueError(f"categories.json must contain a '{TRANSFER_CATEGORY}' category (in any group) "
+                         f"so transfers between your accounts can be excluded from spending")
+    return canonical
+
+
+def transfer_group(categories):
+    """The group that holds the transfer category. Everything in it is left out of spending figures."""
+    return categories[transfer_category(categories)]
 
 
 def _hint(name, categories):
@@ -190,13 +204,14 @@ def find_transfer_pairs(rows, window_days=TRANSFER_WINDOW_DAYS):
     return pairs, ambiguous
 
 
-def apply_transfers(con):
+def apply_transfers(con, categories):
+    category = transfer_category(categories)
     rows = con.execute("SELECT txn_id, account, date, amount_pence FROM transactions "
                        "WHERE category IS NULL").fetchall()
     pairs, ambiguous = find_transfer_pairs(rows)
     con.executemany("UPDATE transactions SET category = ?, category_source = 'transfer' "
                     "WHERE txn_id = ?",
-                    [(TRANSFER_CATEGORY, t) for pair in pairs for t in pair])
+                    [(category, t) for pair in pairs for t in pair])
     return len(pairs), ambiguous
 
 
@@ -330,8 +345,9 @@ def list_bank_categories(db_file=DB_FILE, categories_file=CATEGORIES_FILE, bank_
 def run(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULES_FILE,
         bank_map_file=BANK_MAP_FILE, verbose=True):
     categories = load_categories(categories_file)
-    rules = load_rules(rules_file, categories)          # problems in the files stop us here,
-    bank_map = load_bank_map(bank_map_file, categories)  # before anything in the database changes
+    transfer_category(categories)                        # problems in the files stop us here,
+    rules = load_rules(rules_file, categories)           # before anything in the database changes
+    bank_map = load_bank_map(bank_map_file, categories)
     if not Path(db_file).exists():
         raise FileNotFoundError(f"{db_file} not found. Run db_builder.py first.")
 
@@ -344,7 +360,7 @@ def run(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULES_FILE,
             con.execute("UPDATE transactions SET category = NULL, category_source = NULL, "
                         "matched_rule = NULL "
                         "WHERE category IS NULL OR COALESCE(category_source, '') != 'manual'")
-            pairs, ambiguous = apply_transfers(con)
+            pairs, ambiguous = apply_transfers(con, categories)
             apply_rules(con, rules)
             apply_bank_map(con, bank_map)
         stats = summarise(con, categories, pairs, ambiguous)
@@ -362,9 +378,10 @@ def summarise(con, categories, pairs, ambiguous):
         by_source[source] = n
     # money out, ignoring transfers: how much of it has a category?
     out_total = out_done = 0
+    excluded = transfer_group(categories)
     for amount, category in con.execute("SELECT amount_pence, category FROM transactions "
                                         "WHERE amount_pence < 0"):
-        if categories.get(category) == TRANSFER_GROUP:
+        if categories.get(category) == excluded:
             continue
         out_total += -amount
         out_done += -amount if category is not None else 0

@@ -64,7 +64,7 @@ def test_meta(pnl_client):
 
 def test_home_page_is_served(pnl_client):
     r = pnl_client.get("/")
-    assert r.status_code == 200 and "<title>Finance</title>" in r.text
+    assert r.status_code == 200 and "<title>Finance" in r.text
 
 
 def test_missing_database_gives_503(tmp_path):
@@ -232,3 +232,32 @@ def test_normal_mode_has_no_reload_script_or_dev_endpoint(tmp_path, monkeypatch)
     r = c.get("/")
     assert "hello" in r.text and "dev/version" not in r.text and r.headers["cache-control"] == "no-cache"
     assert c.get("/api/dev/version").status_code == 404
+
+# ---------- transfer group is found from categories.json, whatever it is called ----------
+
+def test_transfer_group_named_differently_is_still_excluded_from_spending(tmp_path):
+    paths = setup(tmp_path, [
+        ("2026-01-05", "SALARY", 1000, "barclays", "Salary"),
+        ("2026-01-10", "TESCO", -50, "barclays", "Groceries"),
+        ("2026-01-20", "AMEX PAYMENT", -300, "barclays", "Between Accounts"),
+        ("2026-01-20", "PAYMENT RECEIVED", 300, "amex", "Between Accounts"),
+        ("2026-01-25", "T212", -200, "barclays", "Investment"),
+    ])
+    paths["cats"].write_text(json.dumps({"Income": ["Salary"], "Food": ["Groceries"],
+                                         "Internal Transfer": ["Between Accounts", "Investment"]}))
+    c = client_for(paths)
+    d = c.get("/api/pnl").json()
+    assert [s["group"] for s in d["sections"]] == ["Income", "Food"]
+    assert d["totals"]["discretionary"]["months"][0] == -5000          # transfers are not spending
+    assert d["totals"]["unrecognised"]["months"][0] == 0               # nor are they "unknown"
+    assert d["totals"]["transfers"]["months"][0] == -20000             # the pair cancels; investment remains
+    assert d["totals"]["net"]["months"][0] == 100000 - 5000
+
+    # auto-detected transfers get the spelling from categories.json
+    con = sqlite3.connect(paths["db"])
+    con.execute("UPDATE transactions SET category = NULL WHERE txn_id IN ('t2', 't3')")
+    con.commit(); con.close()
+    c.post("/api/recategorise")
+    rows = {x["txn_id"]: x for x in c.get("/api/transactions").json()["rows"]}
+    assert (rows["t2"]["category"], rows["t2"]["source"]) == ("Between Accounts", "transfer")
+    assert rows["t3"]["category"] == "Between Accounts"

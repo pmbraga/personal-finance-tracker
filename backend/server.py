@@ -35,8 +35,9 @@ from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
 import categorise
-from categorise import (BANK_MAP_FILE, CATEGORIES_FILE, DB_FILE, PROJECT_ROOT, RULES_FILE, TRANSFER_GROUP,
-                        clean_merchant, ensure_schema, find_category, load_categories, set_manual)
+from categorise import (BANK_MAP_FILE, CATEGORIES_FILE, DB_FILE, PROJECT_ROOT, RULES_FILE,
+                        clean_merchant, ensure_schema, find_category, load_categories, set_manual,
+                        transfer_group)
 
 UI_FILE = PROJECT_ROOT / "frontend" / "index.html"
 INCOME_GROUP = "Income"          # shown at the top of the P&L
@@ -125,6 +126,7 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
     @app.get("/api/pnl")
     def pnl(year: Optional[int] = None):
         known = load_categories(categories_file)
+        transfers_group = transfer_group(known)      # e.g. "Internal Transfer": shown as a memo, not spending
         with db() as con:
             years = [int(r[0]) for r in con.execute(
                 "SELECT DISTINCT substr(date, 1, 4) FROM transactions ORDER BY 1 DESC")]
@@ -152,7 +154,7 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
 
         sections = []
         for group, names in groups().items():
-            if group == TRANSFER_GROUP:
+            if group == transfers_group:
                 continue
             sections.append({
                 "group": group, "kind": "income" if group == INCOME_GROUP else "expense",
@@ -167,7 +169,7 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
         discretionary = total_of(lambda s: s["kind"] == "expense" and not s["fixed"])
         income = total_of(lambda s: s["kind"] == "income")
         expenses = line(add([fixed["months"], discretionary["months"]]))
-        transfers = line(add([by_category[n] for n in groups().get(TRANSFER_GROUP, [])]))
+        transfers = line(add([by_category[n] for n in groups().get(transfers_group, [])]))
         return {
             "year": year, "years": years, "sections": sections, "coverage": cov,
             "totals": {"income": income, "fixed": fixed, "discretionary": discretionary,
