@@ -1,1 +1,324 @@
-# personal-finance-tracker
+# Personal Finance Tracker
+
+A self-hosted, local-only personal finance tracker. Drop in the CSV exports from your
+bank and card accounts, and get a categorised transaction database, a monthly profit &
+loss view, and a small web app for reviewing and labelling spending.
+
+No cloud, no accounts, no API keys. Your data never leaves your machine.
+
+- **Any bank, any CSV.** Describe each account's export format in one JSON file.
+- **Idempotent imports.** Re-run as often as you like. Duplicate files and overlapping
+  exports are detected and skipped.
+- **Layered categorisation.** Your manual labels, then automatic transfer detection, then
+  keyword rules, then the bank's own categories. Manual labels are never overwritten.
+- **Monthly P&L.** Income, fixed and discretionary expenses by category, with transfers
+  between your own accounts excluded.
+- **Fast labelling.** Edit categories inline, and apply a label to every uncategorised
+  transaction from the same merchant in one click.
+- **Plain SQLite.** Query it with anything you like.
+
+---
+
+## Requirements
+
+- Python 3.10 or newer
+- CSV exports from your bank(s)
+
+## Installation
+
+```bash
+git clone https://github.com/<you>/personal-finance-tracker.git
+cd personal-finance-tracker
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r reqs.txt
+cp -r config.example config       # then edit for your own accounts (see below)
+```
+
+## Quick start
+
+```bash
+# 1. Describe your accounts (see "Configuring your banks" below)
+#    config/data_schema.json
+
+# 2. Put your CSV exports in data/statements/
+#    Each filename must start with an account name from data_schema.json,
+#    e.g. barclays_2026-10.csv, amex-jan.csv, starling.csv
+
+# 3. Build the database
+python backend/data_management/db_builder.py
+
+# 4. Categorise transactions and print a coverage report
+python backend/categorise.py
+
+# 5. Start the app
+python backend/server.py
+```
+
+Open <http://127.0.0.1:8000>. The **Transactions** tab lets you label anything that is
+still uncategorised. The **P&L** tab shows the monthly picture.
+
+Whenever you download new statements, repeat steps 2 to 4, or just step 2 and 3 followed
+by the **Re-run rules** button in the app.
+
+---
+
+## Configuring your banks
+
+Everything lives in `config/`, which is git-ignored because it tends to accumulate
+personal information. Start from `config.example/` and edit. All four files are validated
+before anything touches the database, and problems are reported with a "did you mean"
+hint.
+
+### `data_schema.json`: how to read each account's CSV
+
+One entry per account. The key is the account name, and it is also the filename prefix
+the importer looks for.
+
+```json
+{
+  "barclays": {
+    "direction": "positive",
+    "date_format": "%d/%m/%Y",
+    "column_map": {
+      "Date":   "date",
+      "Memo":   "vendor",
+      "Amount": "amount",
+      "Subcategory": "misc"
+    }
+  },
+  "amex": {
+    "direction": "negative",
+    "date_format": "%d/%m/%Y",
+    "column_map": {
+      "Date": "date",
+      "Description": "vendor",
+      "Amount": "amount"
+    }
+  }
+}
+```
+
+| Field          | Meaning |
+|----------------|---------|
+| `column_map`   | `{"CSV column header": "field"}`. Fields: `date`, `vendor`, `amount` (required), `category` (the bank's own category), `misc` (memo or reference), `account`. |
+| `direction`    | `positive` if money out is already negative in the export. `negative` if the export is inverted (common for credit cards), and the sign is flipped on import. |
+| `date_format`  | One of `%d/%m/%Y`, `%d/%m/%Y %H:%M:%S`, `%Y-%m-%d`. |
+
+Amounts may contain currency symbols, thousands separators and spaces; they are cleaned
+on import and stored as whole pence (integers). Column headers in any language work, as
+long as they match the CSV exactly.
+
+### `categories.json`: your groups and categories
+
+```json
+{
+  "Income":   ["Salary", "Interest"],
+  "Bills":    ["Rent", "Council Tax", "Phone"],
+  "Food":     ["Groceries", "Eating out"],
+  "Transport": ["Train", "Taxi"],
+  "Internal Transfer": ["Between accounts", "Investment"]
+}
+```
+
+- Group order is the order shown in the P&L.
+- The group named `Income` is summed as income. The group named `Bills` is summed as
+  fixed expenses. Every other group is discretionary.
+- One category must be called `Between accounts` (any capitalisation). Automatically
+  detected transfers are labelled with it, and its whole group is excluded from spending
+  totals and shown as a memo line instead.
+- Category names are matched case-insensitively everywhere.
+
+### `rules.json`: keyword rules
+
+A list, applied to every transaction that does not already have a manual label or a
+detected transfer. Only `pattern` and `category` are required.
+
+```json
+[
+  {"pattern": "Tesco Mobile", "category": "Phone"},
+  {"pattern": "Tesco",        "category": "Groceries"},
+  {"pattern": "Uber Eats",    "category": "Delivery"},
+  {"pattern": "Uber",         "category": "Taxi"},
+  {"pattern": "ACME Ltd",     "direction": "in", "category": "Salary"},
+  {"pattern": "Apple.com/bill", "min_amount": 8.99, "max_amount": 8.99, "category": "iCloud+"},
+  {"pattern": "Amazon",       "account": "amex", "category": "Shopping"}
+]
+```
+
+| Key           | Meaning |
+|---------------|---------|
+| `pattern`     | Whole word(s) to find in the description. Case, punctuation and apostrophes are ignored, so `Sainsbury's` matches `SAINSBURYS LOCAL 1234`. `Tesco` matches `TESCO STORES` but not `TESCOS`. |
+| `direction`   | `in` (money in) or `out` (money out). |
+| `account`     | Only apply to this account. |
+| `min_amount`, `max_amount` | In pounds, applied to the absolute value. |
+
+If several rules match, the longest pattern wins. Ties go to the rule with more conditions.
+
+### `bank_category_map.json`: use the bank's own categories
+
+Some banks include a category column. Map theirs to yours and it becomes the last
+fallback before "uncategorised".
+
+```json
+{"EATING_OUT": "Eating out", "GROCERIES": "Groceries"}
+```
+
+Run `python backend/categorise.py bank-categories` to list every bank category in your
+data and whether it is mapped yet.
+
+---
+
+## How categorisation works
+
+Each transaction gets a category from the first of these that applies:
+
+| Priority | Source      | Description |
+|----------|-------------|-------------|
+| 1 | `manual`   | Set by you in the app or via the label importer. Never changed automatically. |
+| 2 | `transfer` | The same amount leaving one account and arriving in another within 4 days. If there is more than one possible partner, nothing is guessed and the payment is reported for review. |
+| 3 | `rule`     | A match in `rules.json`. |
+| 4 | `bank_map` | The bank's own category, translated via `bank_category_map.json`. |
+| 5 | none       | Left empty for you to label. |
+
+Everything except manual labels is recalculated from scratch on every run, so editing a
+rule and re-running is always safe.
+
+### Importing labels from a spreadsheet
+
+If you already categorised past transactions in a spreadsheet, export it as a CSV with
+columns `Date, Memo, Amount, Category, Account` and run:
+
+```bash
+python backend/import_lablels.py path/to/labels.csv            # preview only
+python backend/import_lablels.py path/to/labels.csv --apply    # save (backs up the database first)
+```
+
+Rows are matched on amount, date, account and memo similarity. Matches are saved as
+manual labels. See the script's docstring for `--days`, `--loose`, `--overwrite` and
+`--flip-sign`. Keep the CSV outside `data/statements/`, or the importer will try to
+ingest it as a statement.
+
+---
+
+## The web app
+
+`python backend/server.py` serves a single-page app on `127.0.0.1:8000`. It binds to
+localhost only.
+
+**P&L tab.** A 12-month table for a chosen year. Rows are your categories, grouped as in
+`categories.json`, with totals for income, fixed expenses, discretionary expenses and net
+cash flow. Below the totals, for checking only: uncategorised spend, anything labelled
+with a category that is no longer in `categories.json`, and transfers between your
+accounts (which should net to roughly zero). Click a group to collapse it. Click an
+amount to see the transactions behind it.
+
+**Transactions tab.** Search, filter by account, month and category, sort, and page
+through results. Change a category from the dropdown on each row. Tick the checkbox to
+also apply that label to every other uncategorised transaction from the same merchant in
+the same direction.
+
+**Re-run rules** re-applies transfer detection, rules and the bank map without touching
+your manual labels. Use it after editing `rules.json`.
+
+### API
+
+The page is driven by a small JSON API you can call directly. Money is in whole pence,
+spending negative, income positive.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET   | `/api/meta` | groups, accounts, years, coverage |
+| GET   | `/api/pnl?year=2026` | the P&L as numbers |
+| GET   | `/api/transactions` | `search`, `account`, `month` (YYYY-MM), `category` (`__none__` for uncategorised), `sort`, `limit`, `offset` |
+| PATCH | `/api/transactions/{txn_id}` | body `{"category": "Groceries" or null, "apply_to_merchant": false}` |
+| POST  | `/api/recategorise` | re-run categorisation |
+
+### Development mode
+
+```bash
+python backend/server.py --dev
+```
+
+The page reloads when `frontend/index.html` is saved and the server restarts when a
+Python file changes.
+
+---
+
+## Data model
+
+Everything is in one SQLite file, `data/database/transaction_db.db`.
+
+**`transactions`**
+
+| Column | Notes |
+|--------|-------|
+| `txn_id` | Deterministic hash of account, date, description, amount and an occurrence counter. Two identical coffees on the same day get different ids; the same row in two overlapping exports gets the same id and is stored once. |
+| `date` | `YYYY-MM-DD` |
+| `description` | The vendor / memo text from the bank |
+| `amount_pence` | Integer. Out negative, in positive. |
+| `account` | Key from `data_schema.json` |
+| `category` | Your category, or NULL |
+| `category_source` | `manual`, `transfer`, `rule`, `bank_map`, or NULL |
+| `matched_rule` | The rule pattern that fired, if any |
+| `merchant` | Cleaned merchant name (card prefixes, store numbers and reference codes removed) |
+| `bank_category` | The bank's own category, if the export had one |
+| `misc` | Memo / reference / extended details |
+| `source_file` | Hash of the file the row first came from |
+
+**`ingested_files`** records every file ever imported by content hash, so re-running the
+importer is a no-op for files it has already seen, even if they were renamed.
+
+---
+
+## Project layout
+
+```
+backend/
+  data_management/db_builder.py   CSV -> SQLite
+  categorise.py                   categorisation engine and CLI
+  import_lablels.py               spreadsheet label importer
+  server.py                       FastAPI app
+  tests/                          API tests on a synthetic database
+config.example/                   starter schema, categories, rules, bank map
+config/                           your copy of the above (git-ignored)
+frontend/index.html               the UI, no build step
+data/                             your statements and database (git-ignored)
+```
+
+## Running the tests
+
+```bash
+pytest backend/tests -v
+```
+
+The tests build a throwaway database in a temp folder. They never touch `data/`.
+
+---
+
+## Privacy
+
+- The server listens on `127.0.0.1` only. Do not change this unless you understand the
+  implications.
+- `data/` and `config/` are git-ignored. Statements, the database, label exports and your
+  rules (which tend to name your employer, landlord and yourself) stay local. Only
+  `config.example/` is committed.
+
+## Roadmap
+
+See [NOTES.md](NOTES.md) for the original plan, current status and planned work:
+visualisations, a balance sheet, a savings calculator, an ML categoriser, and cash flow
+forecasting.
+
+## Contributing
+
+Issues and pull requests are welcome. Please:
+
+- Keep money as integer pence in the database and API. Format only in the UI.
+- Validate config up front and fail with a readable list of problems.
+- Never let anything automatic overwrite a `manual` label.
+- Add a test in `backend/tests/` for behaviour changes. Tests must not depend on real data.
+
+## License
+
+No license file has been added yet. Until one is, all rights are reserved by the author.

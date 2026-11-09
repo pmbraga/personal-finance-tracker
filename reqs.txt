@@ -1,0 +1,9 @@
+# Runtime
+pandas>=2.2
+fastapi>=0.110
+uvicorn>=0.29
+pydantic>=2.6
+
+# Tests
+pytest>=8
+httpx>=0.27

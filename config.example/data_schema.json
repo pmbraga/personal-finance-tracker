@@ -1,0 +1,52 @@
+{
+    "barclays": {
+        "direction": "positive",
+        "date_format": "%d/%m/%Y",
+        "column_map": {
+            "Date": "date",
+            "Account": "account",
+            "Amount": "amount",
+            "Subcategory": "misc",
+            "Memo": "vendor"
+        }
+    },
+    "starling": {
+        "direction": "positive",
+        "date_format": "%d/%m/%Y",
+        "column_map": {
+            "Date": "date",
+            "Counter Party": "vendor",
+            "Reference": "misc",
+            "Amount (GBP)": "amount",
+            "Spending Category": "category"
+        }
+    },
+    "amex": {
+        "direction": "negative",
+        "date_format": "%d/%m/%Y",
+        "column_map": {
+            "Date": "date",
+            "Description": "vendor",
+            "Amount": "amount"
+        }
+    },
+    "revolut": {
+        "direction": "positive",
+        "date_format": "%d/%m/%Y %H:%M:%S",
+        "column_map": {
+            "Data di inizio": "date",
+            "Descrizione": "vendor",
+            "Importo": "amount"
+        }
+    },
+    "trading212": {
+        "direction": "positive",
+        "date_format": "%Y-%m-%d",
+        "column_map": {
+            "Time (UTC)": "date",
+            "Action": "vendor",
+            "Notes": "misc",
+            "Total": "amount"
+        }
+    }
+}

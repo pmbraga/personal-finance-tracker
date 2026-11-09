@@ -1,0 +1,334 @@
+# Project notes
+
+Working notes for this repository: how the pieces fit together, where the project stands
+against the original five-part plan, the roadmap, and known issues. The public-facing
+introduction and setup guide is [README.md](README.md).
+
+---
+
+## Contents
+
+1. [Quick start](#quick-start)
+2. [How it works](#how-it-works)
+3. [Project layout](#project-layout)
+4. [Configuration](#configuration)
+5. [The web app and API](#the-web-app-and-api)
+6. [Status against the original plan](#status-against-the-original-plan)
+7. [Roadmap](#roadmap)
+8. [Known issues](#known-issues)
+9. [Development](#development)
+
+---
+
+## Quick start
+
+```bash
+# 1. Install dependencies (Python 3.10+)
+python -m venv .venv && source .venv/bin/activate
+pip install -r reqs.txt
+
+# 2. Drop your CSV exports into data/statements/
+#    Each filename must START with an account name from config/data_schema.json,
+#    e.g. barclays_oct.csv, amex_ytd.csv, starling-august.csv
+
+# 3. Build the database (safe to re-run; already-ingested files are skipped)
+python backend/data_management/db_builder.py
+
+# 4. Categorise everything and print a coverage report
+python backend/categorise.py
+
+# 5. Optional: copy categories from an old spreadsheet export
+python backend/import_lablels.py data/labels/2026.csv          # preview
+python backend/import_lablels.py data/labels/2026.csv --apply  # save (backs up the DB first)
+
+# 6. Run the app and open http://127.0.0.1:8000
+python backend/server.py
+python backend/server.py --dev    # auto-reload on file save
+```
+
+---
+
+## How it works
+
+The pipeline has four stages. Each is a standalone script that finds the project root
+automatically, so you can run them from any folder.
+
+### 1. Ingest: `backend/data_management/db_builder.py`
+
+- Reads every `.csv` in `data/statements/`. The filename prefix picks the account, and
+  `config/data_schema.json` says which column is the date, vendor, amount, memo and
+  bank category for that account.
+- Amounts are stored as whole **pence** (integers) to avoid float rounding. Spending is
+  negative, income is positive. Accounts whose export is inverted (Amex) are flagged with
+  `"direction": "negative"` and flipped on import.
+- Every file is fingerprinted by SHA-256 of its contents and recorded in `ingested_files`,
+  so re-running is idempotent and a renamed copy of an old export is detected.
+- Every row gets a deterministic `txn_id` (hash of account, date, description, amount and
+  an occurrence counter). Rows that appear in two overlapping exports are stored once,
+  while two genuinely identical transactions on the same day are kept apart.
+- A bad file is reported and skipped. It never stops the other files.
+
+### 2. Categorise: `backend/categorise.py`
+
+Each transaction gets a category from the first of these that applies:
+
+| Priority | Source       | Where it comes from                                                  |
+|----------|--------------|----------------------------------------------------------------------|
+| 1        | `manual`     | Set by you (web UI, label import, or a direct UPDATE). Never changed. |
+| 2        | `transfer`   | Same amount leaving one account and arriving in another within 4 days. Ambiguous matches are left alone and reported. Written as the `Between accounts` category (any capitalisation) and the group holding it is excluded from spending totals. |
+| 3        | `rule`       | A keyword rule in `config/rules.json`. Whole-word match on a normalised description. Longest pattern wins, then most conditions. |
+| 4        | `bank_map`   | The bank's own category, translated via `config/bank_category_map.json`. |
+| 5        | *(none)*     | Left empty for you to review.                                        |
+
+Everything except manual labels is wiped and rebuilt on every run, so editing a rule and
+re-running is always safe. The script also derives a cleaned `merchant` name per
+transaction (strips `SQ *`, `PAYPAL`, store numbers, reference codes) and prints a report
+of coverage and the top uncategorised merchants.
+
+`python backend/categorise.py bank-categories` lists every category your banks use and
+whether it is mapped yet.
+
+### 3. Import old labels: `backend/import_lablels.py`
+
+Copies categories from a spreadsheet export (columns `Date, Memo, Amount, Category,
+Account`) onto matching database rows. A row matches on amount, date (optionally within
+`--days N`), account, and memo similarity. Each transaction is used at most once. Matches
+are saved as `manual` labels after backing up the database to `data/database/backups/`.
+Flags: `--apply`, `--days`, `--loose`, `--overwrite`, `--flip-sign`.
+
+### 4. Serve: `backend/server.py` + `frontend/index.html`
+
+A FastAPI app serving a single-page UI. See [The web app and API](#the-web-app-and-api).
+
+---
+
+## Project layout
+
+```
+personal-finance-tracker/
+├── backend/
+│   ├── data_management/
+│   │   └── db_builder.py        CSV -> SQLite ingestion
+│   ├── categorise.py            categorisation engine (manual / transfer / rules / bank map)
+│   ├── import_lablels.py        spreadsheet label importer (filename typo is known)
+│   ├── server.py                FastAPI app + API
+│   └── tests/
+│       └── test_server.py       API tests on a synthetic database
+├── config.example/              committed starter config (generic, no personal data)
+├── config/                      git-ignored, your copy of the above
+│   ├── data_schema.json         per-account CSV column mapping, sign convention, date format
+│   ├── categories.json          your groups -> categories (drives the P&L layout)
+│   ├── rules.json               keyword rules
+│   └── bank_category_map.json   bank category -> your category
+├── frontend/
+│   ├── index.html               the UI (P&L + Transactions tabs)
+│   └── temp_ui.ipynb            scratch notebook for data-integrity checks (read-only connection)
+├── data/                        git-ignored
+│   ├── statements/              put CSV exports here
+│   ├── labels/                  spreadsheet exports for import_lablels.py
+│   └── database/
+│       ├── transaction_db.db
+│       └── backups/
+└── reqs.txt                     Python dependencies
+```
+
+### Database schema
+
+`transactions`
+
+| Column            | Notes                                                   |
+|-------------------|---------------------------------------------------------|
+| `txn_id`          | TEXT PK, deterministic fingerprint                      |
+| `date`            | `YYYY-MM-DD`                                            |
+| `description`     | raw vendor / memo from the bank                         |
+| `amount_pence`    | INTEGER, out negative, in positive                      |
+| `account`         | key from `data_schema.json`                             |
+| `category`        | your category, or NULL                                  |
+| `bank_category`   | the bank's own category, kept separately                |
+| `misc`            | memo / reference / extended details                     |
+| `source_file`     | hash of the file the row first came from                |
+| `merchant`        | cleaned merchant name (added by `categorise.py`)        |
+| `category_source` | `manual` / `transfer` / `rule` / `bank_map` / NULL      |
+| `matched_rule`    | the rule pattern that fired, if any                     |
+
+`ingested_files`: `file_hash`, `filename`, `account`, `ingested_at`, `rows_read`, `rows_added`.
+
+---
+
+## Configuration
+
+All config lives in `config/` (git-ignored; start from `config.example/`) and is validated
+before anything touches the database.
+Typos (unknown fields, a rule pointing at a category that does not exist) are reported
+with a "did you mean" hint and abort the run.
+
+**`data_schema.json`**: one entry per account. Required mapped fields are `date`, `vendor`,
+`amount`; optional are `category`, `misc`, `account`. `direction` is `positive` or
+`negative`. `date_format` is one of `%d/%m/%Y`, `%d/%m/%Y %H:%M:%S`, `%Y-%m-%d`.
+Currently configured: `barclays`, `starling`, `amex`, `revolut`, `trading212`.
+
+**`categories.json`**: `{"Group": ["Category", ...]}`. Group order is the P&L order.
+The `Income` group is shown at the top and summed as income. The `Bills` group is summed
+as fixed expenses. All other groups are discretionary. Category lookups are
+case-insensitive everywhere.
+
+**`rules.json`**: a list of `{"pattern", "category"}` with optional `direction`
+(`in`/`out`), `account`, `min_amount`, `max_amount` (pounds).
+
+**`bank_category_map.json`**: `{"BANK CATEGORY": "Your category"}`.
+
+---
+
+## The web app and API
+
+The UI has two working tabs:
+
+- **P&L**: a 12-month table for a chosen year, grouped as in `categories.json`, with
+  totals for fixed, discretionary, total expenses and net cash flow. Uncategorised,
+  unrecognised and transfer rows are shown below the totals for checking but excluded
+  from them. Click a group to collapse it, click an amount to jump to those transactions.
+- **Transactions**: search, filter by account / month / category, sort, paginate, and
+  change a category inline. A checkbox applies the label to every other uncategorised
+  transaction from the same merchant in the same direction.
+
+The header shows uncategorised coverage and a "Re-run rules" button.
+
+| Method | Path                       | Purpose                                              |
+|--------|----------------------------|------------------------------------------------------|
+| GET    | `/`                        | the UI                                               |
+| GET    | `/api/meta`                | groups, accounts, years, coverage                    |
+| GET    | `/api/pnl?year=`           | P&L as numbers (pence)                               |
+| GET    | `/api/transactions?...`    | `search, account, month, category, sort, limit, offset` |
+| PATCH  | `/api/transactions/{id}`   | `{"category": str or null, "apply_to_merchant": bool}` |
+| POST   | `/api/recategorise`        | re-run `categorise.py`                               |
+| GET    | `/api/dev/version`         | dev mode only, drives auto-reload                    |
+
+---
+
+## Status against the original plan
+
+The project started from a five-part plan. Here is where each part stands.
+
+### 1. Automated Expense & Bank Statement Analyser — **mostly done**
+
+Planned: ingest messy CSVs, standardise merchant names, categorise, plot trends, then a
+Streamlit dashboard.
+
+| Piece                          | Status                                                                 |
+|--------------------------------|------------------------------------------------------------------------|
+| CSV ingestion                  | Done. Five accounts, idempotent, deduplicating.                        |
+| Merchant standardisation       | Done. `clean_merchant()` in `categorise.py`.                           |
+| Rule-based categorisation      | Done, plus transfer detection and bank-category mapping.               |
+| Manual labelling workflow      | Done. Web UI inline editing, bulk-by-merchant, spreadsheet import.     |
+| Plotting spending trends       | **Not started.** No charts yet; the P&L is a table.                    |
+| Web interface                  | Done, but as FastAPI + vanilla HTML rather than Streamlit. This keeps the whole app in one process with no framework runtime and makes the API reusable by later stages. |
+
+### 2. ML-Powered Transaction Categoriser — **not started, groundwork in place**
+
+Planned: a text classifier (TF-IDF + MLP / Random Forest, or FinBERT) trained on
+200–500 hand-labelled transactions.
+
+What exists already: the `category_source` column separates human labels from automatic
+ones, so the training set is simply `WHERE category_source = 'manual'`. The cleaned
+`merchant` field and `normalise()` are ready-made features. The `import_lablels.py`
+script exists specifically to bootstrap that labelled set from the old spreadsheet.
+
+What is missing: the model itself, a fifth `category_source` value (e.g. `ml`) slotted
+between `rule` and `bank_map` in the priority order, a confidence threshold below which
+the transaction stays uncategorised, and a way to surface low-confidence predictions in
+the UI for review.
+
+### 3. Cash Flow & Expense Forecasting Engine — **not started**
+
+Planned: time-series forecasting of balance and monthly spikes with Prophet / ARIMA /
+statsmodels.
+
+Nothing exists yet. The monthly P&L endpoint already produces the per-category monthly
+series a forecaster would consume. Account balances are not stored (statements give
+transactions, not running balances), so balance forecasting will need either an opening
+balance per account or a balance column added to the schema for accounts that export it.
+
+### 4. Investment Portfolio & Asset Allocator — **not started**
+
+Planned: pull price data (yfinance), compute returns and volatility, Monte Carlo growth
+simulation, efficient-frontier optimisation.
+
+Trading 212 statements (cash ISA and stocks ISA) are already ingested as transactions,
+so contributions and the `Investment` category exist. There is no holdings table, no
+price data, and no analytics.
+
+### 5. Automated Saving / Investment Calculator — **not started**
+
+Planned: from average monthly expenses derive the minimum emergency fund, a monthly
+investment target, and the gap between what you should have saved and what the balance
+sheet shows.
+
+The "Balance Sheet" and "Savings" tabs exist in the UI header as placeholders with no
+content behind them. The fixed-vs-discretionary split in the P&L is the input this needs
+for the emergency-fund calculation, but there is no balance data to compare against.
+
+---
+
+## Roadmap
+
+Rough order, each building on the one before.
+
+1. **Stabilise what exists.** Fix the items in [Known issues](#known-issues), fill in
+   `reqs.txt`, and get the test suite green.
+2. **Finish plan item 1: visualisations.** Add a `Visualisations` tab with monthly
+   spend by group, category trend lines, and a merchant breakdown, fed from the existing
+   `/api/pnl` and `/api/transactions` endpoints. Plotly or Chart.js in the page, no new
+   server dependency.
+3. **Balance sheet.** Add an `accounts` or `balances` table (opening balance per account,
+   or snapshot balances where the export includes them) so net worth over time can be
+   derived from transactions. This unblocks items 3 and 5.
+4. **Savings calculator (item 5).** Emergency fund = N months of fixed + discretionary
+   expenses from the P&L. Compare against the balance sheet. Show the gap and a suggested
+   monthly contribution.
+5. **ML categoriser (item 2).** Start with scikit-learn TF-IDF over `merchant` +
+   `description` + account + amount bucket, trained on manual labels. Add `ml` as a
+   `category_source` with a confidence threshold. Review queue in the UI.
+6. **Forecasting (item 3).** Per-category monthly forecast and a projected balance
+   curve, with annual spikes detected from year-over-year recurrence.
+7. **Portfolio tracker (item 4).** Holdings table, price history via yfinance, returns,
+   volatility, Monte Carlo.
+
+---
+
+## Known issues
+
+Found while reviewing the code. None are fixed yet.
+
+- **Placeholder tabs.** Dashboard, Balance Sheet, Visualisations and Savings are disabled
+  buttons with no sections behind them yet.
+- **Date format fall-through.** In `read_statement()`, a `date_format` outside the two
+  hard-coded lists leaves `dates` undefined and raises `NameError`. Should validate in
+  `load_schema()` or pass the format straight to `pd.to_datetime`.
+- **Filename typo.** `import_lablels.py` should be `import_labels.py` (the docstring
+  already uses the correct name).
+- **Docstring drift.** `server.py` refers to `ui/index.html`; the file is
+  `frontend/index.html`.
+- **Scratch notebook** contains an unfinished `INSERT` template cell. It runs on a
+  read-only connection so it is harmless, but should be removed before the notebook is
+  relied on.
+
+---
+
+## Development
+
+```bash
+# run the API tests
+pytest backend/tests -v
+
+# dev server: page reloads when frontend/index.html is saved,
+# server restarts when a .py file is saved
+python backend/server.py --dev
+```
+
+Design conventions worth keeping:
+
+- Money is always integer pence in the database and the API. Formatting happens in the UI.
+- Config files are validated up front and abort with a readable list of problems.
+- Manual labels are sacred. Nothing automatic ever overwrites `category_source = 'manual'`.
+- Scripts find the project root from their own location, never from the working directory.
+- The app is local-only. Do not bind to anything other than 127.0.0.1.

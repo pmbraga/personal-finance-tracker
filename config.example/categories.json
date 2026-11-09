@@ -1,0 +1,53 @@
+{
+    "Bills": [
+        "Rent",
+        "Council Tax",
+        "Internet",
+        "Phone",
+        "Water",
+        "Gas & Power",
+        "Insurance"
+    ],
+    "Transport": [
+        "Public Transport",
+        "Taxi",
+        "Fuel"
+    ],
+    "Shopping": [
+        "Clothes",
+        "Home",
+        "Health & Hygiene",
+        "Shopping - Other"
+    ],
+    "Services": [
+        "Fitness",
+        "Medical",
+        "Miscellaneous"
+    ],
+    "Entertainment": [
+        "Drinks",
+        "Going out",
+        "Holidays",
+        "Subscriptions",
+        "Entertainment - Other"
+    ],
+    "Food": [
+        "Groceries",
+        "Eating out",
+        "Delivery"
+    ],
+    "Other": [
+        "Admin Costs",
+        "Gifts"
+    ],
+    "Income": [
+        "Salary",
+        "Freelance",
+        "Interest on cash",
+        "Income - Other"
+    ],
+    "Internal Transfer": [
+        "Between Accounts",
+        "Investment"
+    ]
+}
