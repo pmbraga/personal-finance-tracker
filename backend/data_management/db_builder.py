@@ -1,18 +1,18 @@
 """
-build_db.py - turn your bank statement CSVs into one SQLite database.
+db_builder.py - turn your bank statement CSVs into one SQLite database.
 
-FOLDER LAYOUT
-    data_schema.json            describes the CSV columns of each account
-    data/statements/            put your CSV exports huyjnhbJere
-    data/database/finance.db    created for you
+WHERE THINGS LIVE (all found automatically, so you can run this from any folder)
+    config/data_schema.json                  describes the CSV columns of each account
+    data/statements/                         put your CSV exports here
+    data/database/transaction_db.db          created / updated for you
 
 FILE NAMING
     Each CSV's filename must START with an account name from data_schema.json,
     e.g.  barclays_2026-10.csv   Amex-jan.csv   starling.csv
     (upper/lower case doesn't matter)
 
-USAGE
-    python build_db.py
+USAGE (from the project folder)
+    python backend/data_management/db_builder.py
 
 It is safe to run as often as you like. Files already ingested are skipped, and
 rows that appear in two overlapping exports are only stored once.
@@ -25,9 +25,10 @@ from pathlib import Path
 
 import pandas as pd
 
-SCHEMA_FILE = Path("~/personal-finance-tracker/data/data_schema.json")
-STATEMENTS_DIR = Path("~/personal-finance-tracker/data/statements")
-DB_FILE = Path("~/personal-finance-tracker/data/database/transaction_db.db")
+PROJECT_ROOT = Path(__file__).resolve().parents[2]      # the personal-finance-tracker/ folder
+SCHEMA_FILE = PROJECT_ROOT / "config" / "data_schema.json"
+STATEMENTS_DIR = PROJECT_ROOT / "data" / "statements"
+DB_FILE = PROJECT_ROOT / "data" / "database" / "transaction_db.db"
 
 # Names allowed on the right-hand side of "column_map" in data_schema.json
 REQUIRED_FIELDS = {"date", "vendor", "amount"}
@@ -97,6 +98,7 @@ def read_statement(path, cfg):
     raw.columns = raw.columns.str.strip()
 
     column_map = cfg["column_map"]
+    date_format = cfg["date_format"]
     missing = [col for col in column_map if col not in raw.columns]
     if missing:
         raise ValueError(f"expected column(s) {missing} but the file has {list(raw.columns)}")
@@ -105,7 +107,12 @@ def read_statement(path, cfg):
     df = raw[list(column_map)].rename(columns=column_map)
 
     # Convert dates (day-first, UK style) and amounts; stop loudly if any row is unreadable
-    dates = pd.to_datetime(df["date"].str.strip(), dayfirst=True, errors="coerce")
+    if date_format in ["%d/%m/%Y %H:%M:%S", "%d/%m/%Y"]:
+        dates = pd.to_datetime(df["date"].str.strip(), dayfirst=True, errors="coerce")
+
+    elif date_format in ["%Y-%m-%d"]:
+        dates = pd.to_datetime(df["date"].str.strip(), errors="coerce")
+
     amounts = pd.to_numeric(df["amount"].str.replace(r"[£,\s]", "", regex=True), errors="coerce")
     bad = dates.isna() | amounts.isna()
     if bad.any():
@@ -137,7 +144,15 @@ def build_database(schema_file=SCHEMA_FILE, statements_dir=STATEMENTS_DIR, db_fi
     con = sqlite3.connect(db_file)
     con.executescript(TABLES)  # creates the tables the first time, does nothing after
 
-    for path in sorted(Path(statements_dir).glob("*.csv")):
+    for path in sorted(Path(statements_dir).iterdir()):
+        # Ignore folders and hidden files (.DS_Store etc.). Anything else that isn't
+        # a CSV is reported, never silently ignored. ".CSV" counts as a CSV.
+        if path.is_dir() or path.name.startswith("."):
+            continue
+        if path.suffix.lower() != ".csv":
+            print(f"SKIPPED  {path.name}: not a .csv file")
+            continue
+
         # 1. Which account is this file? Match the start of the filename to the schema.
         account = next((a for a in schema if path.name.lower().startswith(a.lower())), None)
         if account is None:
@@ -146,14 +161,21 @@ def build_database(schema_file=SCHEMA_FILE, statements_dir=STATEMENTS_DIR, db_fi
 
         # 2. Have we ingested this exact file before? (compares contents, not the name)
         file_hash = hashlib.sha256(path.read_bytes()).hexdigest()
-        if con.execute("SELECT 1 FROM ingested_files WHERE file_hash = ?", (file_hash,)).fetchone():
-            print(f"SKIPPED  {path.name}: already ingested")
+        earlier = con.execute("SELECT filename FROM ingested_files WHERE file_hash = ?",
+                              (file_hash,)).fetchone()
+        if earlier:
+            same = earlier[0] == path.name
+            print(f"SKIPPED  {path.name}: " + ("already ingested" if same else
+                  f"identical contents to {earlier[0]}, which was already ingested"))
             continue
 
         try:
             df = read_statement(path, schema[account])
         except Exception as e:  # one bad file shouldn't stop the others
             print(f"FAILED   {path.name}: {e}")
+            continue
+        if df.empty:
+            print(f"SKIPPED  {path.name}: no transactions in the file (headers only)")
             continue
 
         # 3. Give every row a fingerprint. If a row's fingerprint is already in the
