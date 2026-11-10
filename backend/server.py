@@ -16,6 +16,8 @@ WHAT THE API OFFERS (the screen uses these; you can also open them in a browser)
     GET   /api/transactions?...      the raw transactions, with filters and paging
     PATCH /api/transactions/{id}     change one transaction's category (a manual label)
     POST  /api/recategorise          re-apply rules.json and transfer detection
+    GET   /api/balance_sheet?year=   the balance sheet, as numbers (layout from balance_sheet.json)
+    PUT   /api/balances/{item}/{month}   set (or clear) one balance-sheet cell
 
 All money is sent as whole pence. Spending is negative, income is positive.
 """
@@ -25,6 +27,7 @@ import os
 import sqlite3
 import time
 from collections import defaultdict
+from datetime import date
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
@@ -34,7 +37,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
+import balance_sheet
 import categorise
+from balance_sheet import SHEET_FILE
 from categorise import (BANK_MAP_FILE, CATEGORIES_FILE, DB_FILE, PROJECT_ROOT, RULES_FILE,
                         clean_merchant, ensure_schema, find_category, load_categories, set_manual,
                         transfer_group)
@@ -63,8 +68,14 @@ class CategoryUpdate(BaseModel):
     apply_to_merchant: bool = False      # also label other uncategorised ones from the same merchant
 
 
+class BalanceUpdate(BaseModel):
+    value_pence: Optional[int] = None    # null = clear the cell
+    quantity: Optional[float] = None     # e.g. number of shares
+    memo_amount: Optional[float] = None  # amount in the item's memo currency
+
+
 def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULES_FILE,
-               bank_map_file=BANK_MAP_FILE, dev=False):
+               bank_map_file=BANK_MAP_FILE, sheet_file=SHEET_FILE, dev=False):
     app = FastAPI(title="Finance")
     started = time.time_ns()     # changes whenever the server restarts
 
@@ -77,6 +88,7 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
         try:
             try:
                 ensure_schema(con)
+                balance_sheet.ensure_table(con)
                 con.commit()
             except RuntimeError as e:
                 raise HTTPException(503, str(e))
@@ -244,6 +256,36 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
         with db() as con:
             return {"by_source": stats["by_source"], "transfer_pairs": stats["transfer_pairs"],
                     "coverage": coverage(con)}
+
+    def sheet_layout():                 # a broken balance_sheet.json is reported, not a crash
+        try:
+            return balance_sheet.load_sheet(sheet_file)
+        except (ValueError, FileNotFoundError) as e:
+            raise HTTPException(503, str(e))
+
+    @app.get("/api/balance_sheet")
+    def get_balance_sheet(year: Optional[int] = None):
+        layout = sheet_layout()
+        with db() as con:
+            if year is None:            # latest year with any entry, else this year
+                latest = con.execute("SELECT MAX(substr(month, 1, 4)) FROM balances").fetchone()[0]
+                year = int(latest) if latest else date.today().year
+            return balance_sheet.build_sheet(con, layout, year)
+
+    @app.put("/api/balances/{item}/{month}")
+    def put_balance(item: str, month: str, body: BalanceUpdate):
+        layout = sheet_layout()
+        if item not in layout["leaves"]:
+            raise HTTPException(422, f"'{item}' is not a line item in balance_sheet.json")
+        if not balance_sheet.MONTH_RE.match(month):
+            raise HTTPException(422, f"month must be YYYY-MM, got '{month}'")
+        with db() as con:
+            if body.value_pence is None:
+                balance_sheet.delete_balance(con, item, month)
+            else:
+                balance_sheet.set_balance(con, layout, item, month, body.value_pence,
+                                          body.quantity, body.memo_amount)
+            return balance_sheet.build_sheet(con, layout, int(month[:4]))
 
     return app
 

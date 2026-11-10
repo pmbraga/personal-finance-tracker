@@ -13,13 +13,17 @@ from server import create_app  # noqa: E402
 
 CATS = {"Income": ["Salary"], "Bills": ["Rent", "Phone"], "Food": ["Groceries", "Eating out"],
         "Transfers": ["Between accounts"]}
+SHEET = {"assets": {"Banks": [{"name": "Bank"}, {"name": "ISA", "items": [{"name": "ETF", "unit": "shares"}]}]},
+         "liabilities": {"Loans": [{"name": "Loan"}]}}
 
 
 def setup(tmp_path, rows):
     """rows: (date, description, pounds, account[, category])"""
     paths = {"db": tmp_path / "f.db", "cats": tmp_path / "categories.json",
-             "rules": tmp_path / "rules.json", "bank": tmp_path / "bank.json"}
+             "rules": tmp_path / "rules.json", "bank": tmp_path / "bank.json",
+             "sheet": tmp_path / "balance_sheet.json"}
     paths["cats"].write_text(json.dumps(CATS))
+    paths["sheet"].write_text(json.dumps(SHEET))
     paths["rules"].write_text("[]")
     paths["bank"].write_text("{}")
     con = sqlite3.connect(paths["db"])
@@ -33,7 +37,7 @@ def setup(tmp_path, rows):
 
 
 def client_for(paths):
-    return TestClient(create_app(paths["db"], paths["cats"], paths["rules"], paths["bank"]))
+    return TestClient(create_app(paths["db"], paths["cats"], paths["rules"], paths["bank"], paths["sheet"]))
 
 
 @pytest.fixture
@@ -261,3 +265,48 @@ def test_transfer_group_named_differently_is_still_excluded_from_spending(tmp_pa
     rows = {x["txn_id"]: x for x in c.get("/api/transactions").json()["rows"]}
     assert (rows["t2"]["category"], rows["t2"]["source"]) == ("Between Accounts", "transfer")
     assert rows["t3"]["category"] == "Between Accounts"
+
+
+# ---------- balance sheet ----------
+
+def put(client, item, month, **body):
+    return client.put(f"/api/balances/{item}/{month}", json=body)
+
+
+def test_balance_sheet_round_trip(tmp_path):
+    c = client_for(setup(tmp_path, []))
+    r = put(c, "Bank", "2026-02", value_pence=12345).json()         # saving returns the year's sheet
+    assert r["year"] == 2026 and r["assets"]["months"][1] == 12345
+    put(c, "ETF", "2026-02", value_pence=5000, quantity=2.5)
+    put(c, "Loan", "2026-02", value_pence=3000)
+    put(c, "Bank", "2026-01", value_pence=10000)
+    d = c.get("/api/balance_sheet").json()                           # defaults to the latest year with entries
+    assert d["year"] == 2026 and d["as_of"][1] == "2026-02-02"
+    banks = d["assets"]["sections"][0]["subsections"][0]
+    assert [row["item"] for row in banks["rows"]] == ["Bank", "ISA"]
+    assert banks["rows"][1]["months"][1] == 5000 and banks["rows"][1]["children"][0]["quantity"][1] == 2.5
+    assert d["liabilities"]["months"][1] == 3000
+    assert d["net"][:3] == [10000, 14345, None] and d["change"][1] == 4345
+    assert c.get("/api/balance_sheet?year=2030").json()["net"] == [None] * 12
+
+
+def test_clearing_a_balance_cell(tmp_path):
+    c = client_for(setup(tmp_path, []))
+    put(c, "Bank", "2026-03", value_pence=100)
+    d = put(c, "Bank", "2026-03", value_pence=None).json()
+    assert d["assets"]["months"][2] is None
+
+
+def test_balance_sheet_rejects_bad_item_or_month(tmp_path):
+    c = client_for(setup(tmp_path, []))
+    assert put(c, "ISA", "2026-01", value_pence=1).status_code == 422       # a subtotal, not a line
+    assert put(c, "Nope", "2026-01", value_pence=1).status_code == 422
+    assert put(c, "Bank", "2026-13", value_pence=1).status_code == 422
+    assert put(c, "Bank", "2026-01", value_pence="lots").status_code == 422
+
+
+def test_broken_layout_gives_503(tmp_path):
+    paths = setup(tmp_path, [])
+    paths["sheet"].write_text(json.dumps({"assets": {"S": [{"name": "X"}, {"name": "X"}]}, "liabilities": {}}))
+    r = client_for(paths).get("/api/balance_sheet")
+    assert r.status_code == 503 and "more than once" in r.json()["detail"]
