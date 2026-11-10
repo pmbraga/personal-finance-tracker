@@ -1,0 +1,29 @@
+{
+    "assets": {
+        "Current assets": {
+            "Banks": [
+                {"name": "Current account"},
+                {"name": "Savings account"}
+            ],
+            "Trading": [
+                {"name": "Cash ISA"},
+                {"name": "Stocks & Shares ISA", "items": [
+                    {"name": "S&P 500 ETF", "ticker": "XLON:VUSA", "unit": "shares"},
+                    {"name": "All-World ETF", "ticker": "XLON:VWRP", "unit": "shares"}
+                ]}
+            ]
+        },
+        "Non-current assets": [
+            {"name": "Car"},
+            {"name": "Overseas deposit", "memo_currency": "EUR"}
+        ]
+    },
+    "liabilities": {
+        "Current liabilities": [
+            {"name": "Credit card"}
+        ],
+        "Non-current liabilities": [
+            {"name": "Student loan"}
+        ]
+    }
+}

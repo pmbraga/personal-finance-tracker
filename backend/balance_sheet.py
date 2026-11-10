@@ -1,0 +1,185 @@
+"""
+balance_sheet.py - monthly balance-sheet snapshots: layout, storage and totals.
+
+The layout (sides, sections, line items) lives in config/balance_sheet.json. Values are
+entered month by month in the app and kept in the `balances` table of the transactions
+database. A snapshot is keyed by month (YYYY-MM) and stamped with the first business day
+of that month as its "as of" date.
+
+Money is whole pence. Liabilities are stored as positive numbers and subtracted.
+A month with no entry is blank (None), never zero.
+"""
+import json
+import re
+from datetime import date, timedelta
+from pathlib import Path
+
+from categorise import CONFIG_DIR
+
+SHEET_FILE = CONFIG_DIR / "balance_sheet.json"
+SIDES = ("assets", "liabilities")
+ITEM_KEYS = {"name", "items", "unit", "memo_currency", "ticker"}
+MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
+TABLE = """
+CREATE TABLE IF NOT EXISTS balances (
+    item        TEXT NOT NULL,      -- line item name from balance_sheet.json
+    month       TEXT NOT NULL,      -- YYYY-MM, one snapshot per month
+    as_of       TEXT NOT NULL,      -- YYYY-MM-DD, first business day of that month
+    value_pence INTEGER NOT NULL,   -- liabilities positive; subtracted in the totals
+    quantity    REAL,               -- e.g. number of shares (display only)
+    memo_amount REAL,               -- amount in the item's memo_currency (display only)
+    PRIMARY KEY (item, month)
+);
+"""
+
+
+# ---------------------------------------------------------------------------
+# Layout: balance_sheet.json
+# ---------------------------------------------------------------------------
+def load_sheet(path=SHEET_FILE):
+    """Read and validate balance_sheet.json.
+
+    Returns {"assets": [section, ...], "liabilities": [...], "leaves": {name: item}} where a
+    section is {"name", "subsections": [{"name", "items": [...]}]}. A section written as a
+    plain list becomes one subsection with an empty name. "leaves" are the items that hold
+    values (a parent with "items" is a computed subtotal); each carries its "side".
+    """
+    with open(path, encoding="utf-8") as f:
+        raw = json.load(f)
+    problems, seen, leaves, sheet = [], set(), {}, {}
+    if set(raw) != set(SIDES):
+        problems.append(f"top-level keys must be exactly {list(SIDES)}, got {list(raw)}")
+
+    def check(item, side, where, depth=0):
+        if not isinstance(item, dict) or not str(item.get("name", "")).strip():
+            problems.append(f"{where}: every item needs a non-empty 'name'")
+            return
+        name = item["name"]
+        for key in sorted(set(item) - ITEM_KEYS):
+            problems.append(f"{where} / {name}: unknown key '{key}' (allowed: {sorted(ITEM_KEYS)})")
+        if name in seen:
+            problems.append(f"'{name}' appears more than once; names must be unique")
+        seen.add(name)
+        if "items" in item:
+            if depth:
+                problems.append(f"{where} / {name}: 'items' can only nest one level deep")
+            for child in item["items"]:
+                check(child, side, f"{where} / {name}", depth + 1)
+        else:
+            leaves[name] = {**item, "side": side}
+
+    for side in SIDES:
+        sheet[side] = []
+        for section, body in raw.get(side, {}).items():
+            subsections = {"": body} if isinstance(body, list) else body
+            sheet[side].append({"name": section, "subsections": [
+                {"name": sub, "items": items} for sub, items in subsections.items()]})
+            for sub, items in subsections.items():
+                for item in items:
+                    check(item, side, " / ".join(p for p in (side, section, sub) if p))
+    if problems:
+        raise ValueError(f"Problems in {Path(path).name}:\n  - " + "\n  - ".join(problems))
+    sheet["leaves"] = leaves
+    return sheet
+
+
+# ---------------------------------------------------------------------------
+# Storage
+# ---------------------------------------------------------------------------
+def ensure_table(con):
+    con.executescript(TABLE)
+
+
+def first_business_day(year, month):
+    """The first Monday to Friday of the month. Bank holidays are not considered."""
+    day = date(year, month, 1)
+    while day.weekday() > 4:
+        day += timedelta(days=1)
+    return day
+
+
+def set_balance(con, sheet, item, month, value_pence, quantity=None, memo_amount=None):
+    """Save one snapshot, replacing any earlier value for the same item and month."""
+    if item not in sheet["leaves"]:
+        raise ValueError(f"'{item}' is not a line item in balance_sheet.json")
+    if not MONTH_RE.match(month):
+        raise ValueError(f"month must be YYYY-MM, got {month!r}")
+    as_of = first_business_day(int(month[:4]), int(month[5:])).isoformat()
+    with con:
+        con.execute("INSERT OR REPLACE INTO balances VALUES (?, ?, ?, ?, ?, ?)",
+                    (item, month, as_of, int(value_pence), quantity, memo_amount))
+
+
+def delete_balance(con, item, month):
+    with con:
+        con.execute("DELETE FROM balances WHERE item = ? AND month = ?", (item, month))
+
+
+# ---------------------------------------------------------------------------
+# The sheet for one year, as numbers
+# ---------------------------------------------------------------------------
+def _add(lines):
+    """Element-wise sum of 12-month lists. A month stays blank only if blank in every line."""
+    out = [None] * 12
+    for line in lines:
+        for i, v in enumerate(line):
+            if v is not None:
+                out[i] = (out[i] or 0) + v
+    return out
+
+
+def build_sheet(con, sheet, year):
+    """Everything the Balance Sheet screen needs for one year (pence, blanks as None)."""
+    months = [f"{year}-{m:02d}" for m in range(1, 13)]
+    last_december = f"{year - 1}-12"
+    entries = {(i, m): (v, q, memo) for i, m, v, q, memo in con.execute(
+        "SELECT item, month, value_pence, quantity, memo_amount FROM balances "
+        "WHERE month BETWEEN ? AND ?", (last_december, months[-1]))}
+
+    def leaf(item):
+        cells = [entries.get((item["name"], m)) for m in months]
+        row = {"item": item["name"], "months": [c[0] if c else None for c in cells]}
+        if "unit" in item:
+            row["unit"], row["quantity"] = item["unit"], [c[1] if c else None for c in cells]
+        if "memo_currency" in item:
+            row["memo_currency"], row["memo"] = item["memo_currency"], [c[2] if c else None for c in cells]
+        return row
+
+    def row(item):
+        if "items" not in item:
+            return leaf(item)
+        children = [leaf(c) for c in item["items"]]
+        return {"item": item["name"], "months": _add([c["months"] for c in children]), "children": children}
+
+    sides = {}
+    for side in SIDES:
+        sections = []
+        for section in sheet[side]:
+            subs = []
+            for sub in section["subsections"]:
+                rows = [row(i) for i in sub["items"]]
+                subs.append({"name": sub["name"], "rows": rows, "months": _add([r["months"] for r in rows])})
+            sections.append({"name": section["name"], "subsections": subs,
+                             "months": _add([s["months"] for s in subs])})
+        sides[side] = {"sections": sections, "months": _add([s["months"] for s in sections])}
+
+    def net_for(month):            # assets minus liabilities, ignoring items no longer in the layout
+        total = None
+        for (item, m), (value, _, _) in entries.items():
+            if m == month and item in sheet["leaves"]:
+                sign = 1 if sheet["leaves"][item]["side"] == "assets" else -1
+                total = (total or 0) + sign * value
+        return total
+
+    net = [net_for(m) for m in months]
+    previous = [net_for(last_december)] + net[:-1]
+    change = [None if n is None or p is None else n - p for n, p in zip(net, previous)]
+
+    years = {int(y) for (y,) in con.execute("SELECT DISTINCT substr(month, 1, 4) FROM balances")}
+    orphans = [i for (i,) in con.execute("SELECT DISTINCT item FROM balances ORDER BY 1")
+               if i not in sheet["leaves"]]
+    return {"year": year, "years": sorted(years | {year}, reverse=True),
+            "as_of": [first_business_day(year, m).isoformat() for m in range(1, 13)],
+            "assets": sides["assets"], "liabilities": sides["liabilities"],
+            "net": net, "change": change, "orphans": orphans}
