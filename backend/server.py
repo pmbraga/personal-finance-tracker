@@ -18,6 +18,9 @@ WHAT THE API OFFERS (the screen uses these; you can also open them in a browser)
     POST  /api/recategorise          re-apply rules.json and transfer detection
     GET   /api/balance_sheet?year=   the balance sheet, as numbers (layout from balance_sheet.json)
     PUT   /api/balances/{item}/{month}   set (or clear) one balance-sheet cell
+    GET   /api/dashboard?year=&through=  totals and averages Jan..through, budgets, savings, notes
+    PUT   /api/budgets/{category}    expected monthly amount for a Bills category (null clears)
+    GET/POST /api/notes, GET/PUT/DELETE /api/notes/{id}   dated notes with a title
 
 All money is sent as whole pence. Spending is negative, income is positive.
 """
@@ -74,6 +77,20 @@ class BalanceUpdate(BaseModel):
     memo_amount: Optional[float] = None  # amount in the item's memo currency
 
 
+class BudgetUpdate(BaseModel):
+    monthly_pence: Optional[int] = None  # null = no expected amount
+
+
+class NoteCreate(BaseModel):
+    title: str
+    body: str = ""
+
+
+class NoteUpdate(BaseModel):
+    title: Optional[str] = None          # only the fields given are changed
+    body: Optional[str] = None
+
+
 def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULES_FILE,
                bank_map_file=BANK_MAP_FILE, sheet_file=SHEET_FILE, dev=False):
     app = FastAPI(title="Finance")
@@ -89,6 +106,7 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
             try:
                 ensure_schema(con)
                 balance_sheet.ensure_table(con)
+                metrics.ensure_tables(con)
                 con.commit()
             except RuntimeError as e:
                 raise HTTPException(503, str(e))
@@ -104,6 +122,10 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
         total, uncategorised = con.execute(
             "SELECT COUNT(*), SUM(category IS NULL) FROM transactions").fetchone()
         return {"total": total, "uncategorised": uncategorised or 0}
+
+    def latest_year(con):
+        row = con.execute("SELECT MAX(substr(date, 1, 4)) FROM transactions").fetchone()[0]
+        return int(row) if row else date.today().year
 
     def fetch(con, txn_id):
         row = con.execute("SELECT txn_id, date, account, description, amount_pence, category, "
@@ -286,6 +308,60 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
                 balance_sheet.set_balance(con, layout, item, month, body.value_pence,
                                           body.quantity, body.memo_amount)
             return balance_sheet.build_sheet(con, layout, int(month[:4]))
+
+    @app.get("/api/dashboard")
+    def get_dashboard(year: Optional[int] = None, through: Optional[int] = None):
+        if through is not None and not 1 <= through <= 12:
+            raise HTTPException(422, "through must be a month number from 1 to 12")
+        layout, known = sheet_layout(), load_categories(categories_file)
+        with db() as con:
+            return metrics.dashboard(con, groups(), known, layout, year or latest_year(con), through)
+
+    @app.put("/api/budgets/{category}")
+    def put_budget(category: str, body: BudgetUpdate):
+        known = load_categories(categories_file)
+        canonical = find_category(category, known)
+        if canonical is None or known[canonical] != metrics.BUDGET_GROUP:
+            raise HTTPException(422, f"'{category}' is not a category in the {metrics.BUDGET_GROUP} group")
+        with db() as con:
+            metrics.set_budget(con, known, canonical, body.monthly_pence)
+            return {"budgets": metrics.budgets(con)}
+
+    @app.get("/api/notes")
+    def list_notes():
+        with db() as con:
+            return {"notes": metrics.list_notes(con)}
+
+    @app.post("/api/notes", status_code=201)
+    def create_note(body: NoteCreate):
+        if not body.title.strip():
+            raise HTTPException(422, "a note needs a title")
+        with db() as con:
+            return metrics.get_note(con, metrics.add_note(con, body.title, body.body))
+
+    @app.get("/api/notes/{note_id}")
+    def read_note(note_id: int):
+        with db() as con:
+            note = metrics.get_note(con, note_id)
+        if note is None:
+            raise HTTPException(404, "No such note")
+        return note
+
+    @app.put("/api/notes/{note_id}")
+    def edit_note(note_id: int, body: NoteUpdate):
+        if body.title is not None and not body.title.strip():
+            raise HTTPException(422, "a note needs a title")
+        with db() as con:
+            if not metrics.update_note(con, note_id, body.title, body.body):
+                raise HTTPException(404, "No such note")
+            return metrics.get_note(con, note_id)
+
+    @app.delete("/api/notes/{note_id}")
+    def remove_note(note_id: int):
+        with db() as con:
+            if not metrics.delete_note(con, note_id):
+                raise HTTPException(404, "No such note")
+        return {"deleted": note_id}
 
     return app
 

@@ -13,7 +13,7 @@ from server import create_app  # noqa: E402
 
 CATS = {"Income": ["Salary"], "Bills": ["Rent", "Phone"], "Food": ["Groceries", "Eating out"],
         "Transfers": ["Between accounts"]}
-SHEET = {"assets": {"Banks": [{"name": "Bank"}, {"name": "ISA", "items": [{"name": "ETF", "unit": "shares"}]}]},
+SHEET = {"assets": {"Banks": [{"name": "Bank"}, {"name": "ISA", "savings": True, "items": [{"name": "ETF", "unit": "shares"}]}]},
          "liabilities": {"Loans": [{"name": "Loan"}]}}
 
 
@@ -310,3 +310,52 @@ def test_broken_layout_gives_503(tmp_path):
     paths["sheet"].write_text(json.dumps({"assets": {"S": [{"name": "X"}, {"name": "X"}]}, "liabilities": {}}))
     r = client_for(paths).get("/api/balance_sheet")
     assert r.status_code == 503 and "more than once" in r.json()["detail"]
+
+
+# ---------- dashboard ----------
+
+def test_dashboard_defaults_and_through(pnl_client):
+    d = pnl_client.get("/api/dashboard?through=2").json()            # fixture: Jan salary 2000, rent 800,
+    assert d["year"] == 2026 and d["through"] == 2                    # groceries 50 (Jan) + 30 (Feb)
+    by = {g["group"]: g for g in d["groups"]}
+    assert "Transfers" not in by
+    assert by["Food"]["rows"][0] == {"category": "Groceries", "ytd": -8000, "average": -4000}
+    assert d["income"] == {"ytd": 200000, "average": 100000}
+    assert d["uncategorised"]["ytd"] == -2000 and d["unrecognised"]["ytd"] == 0   # "Typo" is in March
+    assert d["savings"] == {"month": None, "savings": None, "net": None}
+    assert d["notes"] == []
+    assert 1 <= pnl_client.get("/api/dashboard").json()["through"] <= 12         # a sensible default
+    assert pnl_client.get("/api/dashboard?through=13").status_code == 422
+
+
+def test_dashboard_merges_budgets_and_latest_savings(pnl_client):
+    assert pnl_client.put("/api/budgets/rent", json={"monthly_pence": 80000}).json() == {"budgets": {"Rent": 80000}}
+    put(pnl_client, "ETF", "2026-02", value_pence=5000)
+    put(pnl_client, "Loan", "2026-02", value_pence=1000)
+    put(pnl_client, "Bank", "2026-01", value_pence=99999)              # older month: ignored
+    d = pnl_client.get("/api/dashboard?through=1").json()
+    bills = next(g for g in d["groups"] if g["group"] == "Bills")
+    assert [(r["category"], r.get("expected")) for r in bills["rows"]] == [("Rent", 80000), ("Phone", None)]
+    assert bills["expected"] == 80000
+    assert d["savings"] == {"month": "2026-02", "savings": 5000, "net": 4000}
+    assert pnl_client.put("/api/budgets/Rent", json={"monthly_pence": None}).json() == {"budgets": {}}
+    assert pnl_client.put("/api/budgets/Groceries", json={"monthly_pence": 1}).status_code == 422
+    assert pnl_client.put("/api/budgets/Nope", json={"monthly_pence": 1}).status_code == 422
+
+
+def test_notes_endpoints(pnl_client):
+    c = pnl_client
+    r = c.post("/api/notes", json={"title": " Plan ", "body": "save more"})
+    assert r.status_code == 201
+    note = r.json()
+    assert note["title"] == "Plan" and note["body"] == "save more" and note["created_at"]
+    second = c.post("/api/notes", json={"title": "Later"}).json()
+    assert [n["title"] for n in c.get("/api/notes").json()["notes"]] == ["Later", "Plan"]
+    assert c.get(f"/api/notes/{note['note_id']}").json()["body"] == "save more"
+    edited = c.put(f"/api/notes/{note['note_id']}", json={"body": "save much more"}).json()
+    assert (edited["title"], edited["body"]) == ("Plan", "save much more")
+    assert c.put(f"/api/notes/{note['note_id']}", json={"title": "  "}).status_code == 422
+    assert c.post("/api/notes", json={"title": ""}).status_code == 422
+    assert c.delete(f"/api/notes/{second['note_id']}").json() == {"deleted": second["note_id"]}
+    assert c.delete(f"/api/notes/{second['note_id']}").status_code == 404
+    assert c.get("/api/notes/999").status_code == 404 and c.put("/api/notes/999", json={"body": "x"}).status_code == 404
