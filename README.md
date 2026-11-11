@@ -13,6 +13,8 @@ No cloud, no accounts, no API keys. Your data never leaves your machine.
   keyword rules, then the bank's own categories. Manual labels are never overwritten.
 - **Monthly P&L.** Income, fixed and discretionary expenses by category, with transfers
   between your own accounts excluded.
+- **Balance sheet.** Monthly snapshots of what you own and owe, laid out the way you
+  choose, entered cell by cell with totals, net assets and month-on-month change.
 - **Fast labelling.** Edit categories inline, and apply a label to every uncategorised
   transaction from the same merchant in one click.
 - **Plain SQLite.** Query it with anything you like.
@@ -56,7 +58,8 @@ python backend/server.py
 ```
 
 Open <http://127.0.0.1:8000>. The **Transactions** tab lets you label anything that is
-still uncategorised. The **P&L** tab shows the monthly picture.
+still uncategorised. The **P&L** tab shows the monthly picture. The **Balance Sheet** tab
+is where you enter each month's balances.
 
 Whenever you download new statements, repeat steps 2 to 4, or just step 2 and 3 followed
 by the **Re-run rules** button in the app.
@@ -66,7 +69,7 @@ by the **Re-run rules** button in the app.
 ## Configuring your banks
 
 Everything lives in `config/`, which is git-ignored because it tends to accumulate
-personal information. Start from `config.example/` and edit. All four files are validated
+personal information. Start from `config.example/` and edit. All five files are validated
 before anything touches the database, and problems are reported with a "did you mean"
 hint.
 
@@ -167,6 +170,36 @@ fallback before "uncategorised".
 Run `python backend/categorise.py bank-categories` to list every bank category in your
 data and whether it is mapped yet.
 
+### `balance_sheet.json`: the lines of your balance sheet
+
+Two top-level keys, `assets` and `liabilities`. Under each, a section name maps either to
+a list of line items or to named subsections holding lists.
+
+```json
+{
+  "assets": {
+    "Current assets": {
+      "Banks":   [{"name": "Current account"}, {"name": "Savings account"}],
+      "Trading": [{"name": "Cash ISA"},
+                  {"name": "Stocks & Shares ISA", "items": [
+                    {"name": "S&P 500 ETF", "ticker": "XLON:VUSA", "unit": "shares"}]}]
+    },
+    "Non-current assets": [{"name": "Overseas deposit", "memo_currency": "EUR"}]
+  },
+  "liabilities": {
+    "Current liabilities": [{"name": "Credit card"}]
+  }
+}
+```
+
+| Key | Meaning |
+|-----|---------|
+| `name` | Required. Shown in the sheet and used as the key for stored values, so renaming a line orphans its history (the app tells you). |
+| `items` | Optional child lines. The parent becomes a computed subtotal. One level only. |
+| `unit` | Optional, e.g. `"shares"`. Adds a quantity sub-row under the line. |
+| `memo_currency` | Optional ISO code. Adds a sub-row for the amount in that currency. Display only. |
+| `ticker` | Optional. Reserved for automatic pricing; not used yet. |
+
 ---
 
 ## How categorisation works
@@ -218,6 +251,12 @@ through results. Change a category from the dropdown on each row. Tick the check
 also apply that label to every other uncategorised transaction from the same merchant in
 the same direction.
 
+**Balance Sheet tab.** A 12-month grid of the lines in `balance_sheet.json`, with
+subtotals at every level, total assets, total liabilities, net assets and the change from
+the previous month. Click a cell to enter a balance, Enter saves, Escape cancels, empty
+clears. Liabilities are entered as positive numbers. Each snapshot is dated the first
+business day of its month. Share counts and memo-currency amounts have their own sub-rows.
+
 **Re-run rules** re-applies transfer detection, rules and the bank map without touching
 your manual labels. Use it after editing `rules.json`.
 
@@ -233,6 +272,8 @@ spending negative, income positive.
 | GET   | `/api/transactions` | `search`, `account`, `month` (YYYY-MM), `category` (`__none__` for uncategorised), `sort`, `limit`, `offset` |
 | PATCH | `/api/transactions/{txn_id}` | body `{"category": "Groceries" or null, "apply_to_merchant": false}` |
 | POST  | `/api/recategorise` | re-run categorisation |
+| GET   | `/api/balance_sheet?year=2026` | the balance sheet as numbers; blanks are `null` |
+| PUT   | `/api/balances/{item}/{month}` | body `{"value_pence": 123456, "quantity": null, "memo_amount": null}`; a null value clears the cell |
 
 ### Development mode
 
@@ -269,6 +310,10 @@ Everything is in one SQLite file, `data/database/transaction_db.db`.
 **`ingested_files`** records every file ever imported by content hash, so re-running the
 importer is a no-op for files it has already seen, even if they were renamed.
 
+**`balances`** holds the balance sheet: one row per line item per month (`item`, `month`
+as `YYYY-MM`, `as_of` date, `value_pence`, optional `quantity` and `memo_amount`).
+Liabilities are stored positive. A missing row is a blank cell, not zero.
+
 ---
 
 ## Project layout
@@ -277,6 +322,7 @@ importer is a no-op for files it has already seen, even if they were renamed.
 backend/
   data_management/db_builder.py   CSV -> SQLite
   categorise.py                   categorisation engine and CLI
+  balance_sheet.py                balance sheet layout, storage and totals
   import_lablels.py               spreadsheet label importer
   server.py                       FastAPI app
   tests/                          API tests on a synthetic database
@@ -307,8 +353,8 @@ The tests build a throwaway database in a temp folder. They never touch `data/`.
 ## Roadmap
 
 See [NOTES.md](NOTES.md) for the original plan, current status and planned work:
-visualisations, a balance sheet, a savings calculator, an ML categoriser, and cash flow
-forecasting.
+visualisations, a savings calculator, suggested balances derived from transactions, an ML
+categoriser, cash flow forecasting and portfolio tracking.
 
 ## Contributing
 

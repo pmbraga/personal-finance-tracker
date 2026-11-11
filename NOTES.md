@@ -96,7 +96,16 @@ Account`) onto matching database rows. A row matches on amount, date (optionally
 are saved as `manual` labels after backing up the database to `data/database/backups/`.
 Flags: `--apply`, `--days`, `--loose`, `--overwrite`, `--flip-sign`.
 
-### 4. Serve: `backend/server.py` + `frontend/index.html`
+### 4. Balance sheet: `backend/balance_sheet.py`
+
+Monthly snapshots of each line in `config/balance_sheet.json`, entered in the app and
+stored in the `balances` table (one row per item per month, stamped with the month's first
+business day). `build_sheet()` rolls leaves into subsections, sections and sides, and
+computes net assets and the change against the previous month (January against last
+December). Blank and zero are distinct. Entries whose line was renamed or removed are
+reported as orphans rather than dropped.
+
+### 5. Serve: `backend/server.py` + `frontend/index.html`
 
 A FastAPI app serving a single-page UI. See [The web app and API](#the-web-app-and-api).
 
@@ -110,18 +119,22 @@ personal-finance-tracker/
 │   ├── data_management/
 │   │   └── db_builder.py        CSV -> SQLite ingestion
 │   ├── categorise.py            categorisation engine (manual / transfer / rules / bank map)
+│   ├── balance_sheet.py         balance sheet layout, storage and totals
 │   ├── import_lablels.py        spreadsheet label importer (filename typo is known)
 │   ├── server.py                FastAPI app + API
 │   └── tests/
-│       └── test_server.py       API tests on a synthetic database
+│       ├── conftest.py          makes backend/ importable from anywhere
+│       ├── test_server.py       API tests on a synthetic database
+│       └── test_balance_sheet.py
 ├── config.example/              committed starter config (generic, no personal data)
 ├── config/                      git-ignored, your copy of the above
 │   ├── data_schema.json         per-account CSV column mapping, sign convention, date format
 │   ├── categories.json          your groups -> categories (drives the P&L layout)
 │   ├── rules.json               keyword rules
-│   └── bank_category_map.json   bank category -> your category
+│   ├── bank_category_map.json   bank category -> your category
+│   └── balance_sheet.json       balance sheet lines (sections, items, units, memo currencies)
 ├── frontend/
-│   ├── index.html               the UI (P&L + Transactions tabs)
+│   ├── index.html               the UI (P&L, Balance Sheet and Transactions tabs)
 │   └── temp_ui.ipynb            scratch notebook for data-integrity checks (read-only connection)
 ├── data/                        git-ignored
 │   ├── statements/              put CSV exports here
@@ -153,6 +166,9 @@ personal-finance-tracker/
 
 `ingested_files`: `file_hash`, `filename`, `account`, `ingested_at`, `rows_read`, `rows_added`.
 
+`balances`: `item`, `month` (YYYY-MM), `as_of`, `value_pence`, `quantity`, `memo_amount`.
+Primary key is item + month. Liabilities positive. No row means blank.
+
 ---
 
 ## Configuration
@@ -177,16 +193,24 @@ case-insensitive everywhere.
 
 **`bank_category_map.json`**: `{"BANK CATEGORY": "Your category"}`.
 
+**`balance_sheet.json`**: `assets` and `liabilities`, each a map of section name to either
+a list of items or named subsections of items. An item has `name`, and optionally `items`
+(children, making it a subtotal), `unit`, `memo_currency`, `ticker`. Format documented in
+`config.example/README.md`.
+
 ---
 
 ## The web app and API
 
-The UI has two working tabs:
+The UI has three working tabs:
 
 - **P&L**: a 12-month table for a chosen year, grouped as in `categories.json`, with
   totals for fixed, discretionary, total expenses and net cash flow. Uncategorised,
   unrecognised and transfer rows are shown below the totals for checking but excluded
   from them. Click a group to collapse it, click an amount to jump to those transactions.
+- **Balance Sheet**: a 12-month grid of the lines in `balance_sheet.json`, with subtotals,
+  net assets and month-on-month change. Click-to-edit cells save straight to the
+  `balances` table; each save redraws the year from the server's response.
 - **Transactions**: search, filter by account / month / category, sort, paginate, and
   change a category inline. A checkbox applies the label to every other uncategorised
   transaction from the same merchant in the same direction.
@@ -201,6 +225,8 @@ The header shows uncategorised coverage and a "Re-run rules" button.
 | GET    | `/api/transactions?...`    | `search, account, month, category, sort, limit, offset` |
 | PATCH  | `/api/transactions/{id}`   | `{"category": str or null, "apply_to_merchant": bool}` |
 | POST   | `/api/recategorise`        | re-run `categorise.py`                               |
+| GET    | `/api/balance_sheet?year=` | the balance sheet as numbers (pence, blanks null)     |
+| PUT    | `/api/balances/{item}/{month}` | `{"value_pence", "quantity", "memo_amount"}`, null value clears |
 | GET    | `/api/dev/version`         | dev mode only, drives auto-reload                    |
 
 ---
@@ -244,9 +270,8 @@ Planned: time-series forecasting of balance and monthly spikes with Prophet / AR
 statsmodels.
 
 Nothing exists yet. The monthly P&L endpoint already produces the per-category monthly
-series a forecaster would consume. Account balances are not stored (statements give
-transactions, not running balances), so balance forecasting will need either an opening
-balance per account or a balance column added to the schema for accounts that export it.
+series a forecaster would consume, and the balance sheet now stores a monthly net-assets
+series to forecast against.
 
 ### 4. Investment Portfolio & Asset Allocator — **not started**
 
@@ -257,15 +282,22 @@ Trading 212 statements (cash ISA and stocks ISA) are already ingested as transac
 so contributions and the `Investment` category exist. There is no holdings table, no
 price data, and no analytics.
 
+### Balance sheet (not in the original plan) — **done, manual entry**
+
+Monthly snapshot balance sheet mirroring the old spreadsheet: configurable layout, entered
+cell by cell in the app, totals and net assets computed server-side. Values are typed, not
+derived. Next steps: suggest bank balances from an opening balance plus transactions, and
+price ETF holdings from share counts (ties into item 4).
+
 ### 5. Automated Saving / Investment Calculator — **not started**
 
 Planned: from average monthly expenses derive the minimum emergency fund, a monthly
 investment target, and the gap between what you should have saved and what the balance
 sheet shows.
 
-The "Balance Sheet" and "Savings" tabs exist in the UI header as placeholders with no
-content behind them. The fixed-vs-discretionary split in the P&L is the input this needs
-for the emergency-fund calculation, but there is no balance data to compare against.
+The "Savings" tab is still a placeholder. The two inputs now exist: the
+fixed-vs-discretionary split in the P&L for the emergency-fund target, and the balance
+sheet for what you actually hold.
 
 ---
 
@@ -279,9 +311,9 @@ Rough order, each building on the one before.
    spend by group, category trend lines, and a merchant breakdown, fed from the existing
    `/api/pnl` and `/api/transactions` endpoints. Plotly or Chart.js in the page, no new
    server dependency.
-3. **Balance sheet.** Add an `accounts` or `balances` table (opening balance per account,
-   or snapshot balances where the export includes them) so net worth over time can be
-   derived from transactions. This unblocks items 3 and 5.
+3. **Balance sheet.** Done as manual monthly snapshots. Follow-up: derive suggested bank
+   balances from transactions and show them beside the entered value, so a mismatch flags
+   a missing statement.
 4. **Savings calculator (item 5).** Emergency fund = N months of fixed + discretionary
    expenses from the P&L. Compare against the balance sheet. Show the gap and a suggested
    monthly contribution.
@@ -299,8 +331,10 @@ Rough order, each building on the one before.
 
 Found while reviewing the code. None are fixed yet.
 
-- **Placeholder tabs.** Dashboard, Balance Sheet, Visualisations and Savings are disabled
-  buttons with no sections behind them yet.
+- **Placeholder tabs.** Dashboard, Visualisations and Savings are disabled buttons with
+  no sections behind them yet.
+- **Bank holidays.** Balance snapshots are dated the first weekday of the month; UK bank
+  holidays (notably 1 January) are not skipped.
 - **Date format fall-through.** In `read_statement()`, a `date_format` outside the two
   hard-coded lists leaves `dates` undefined and raises `NameError`. Should validate in
   `load_schema()` or pass the format straight to `pd.to_datetime`.
