@@ -3,11 +3,11 @@
         "Current assets": {
             "Banks": [
                 {"name": "Current account"},
-                {"name": "Savings account"}
+                {"name": "Savings account", "savings": true}
             ],
             "Trading": [
-                {"name": "Cash ISA"},
-                {"name": "Stocks & Shares ISA", "items": [
+                {"name": "Cash ISA", "savings": true},
+                {"name": "Stocks & Shares ISA", "savings": true, "items": [
                     {"name": "S&P 500 ETF", "ticker": "XLON:VUSA", "unit": "shares"},
                     {"name": "All-World ETF", "ticker": "XLON:VWRP", "unit": "shares"}
                 ]}

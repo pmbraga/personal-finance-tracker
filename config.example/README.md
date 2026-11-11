@@ -39,6 +39,7 @@ A line item is an object with:
 | `items` | Optional. Child items. The parent becomes a computed subtotal and has no value of its own. One level only. |
 | `unit` | Optional, e.g. `"shares"`. Adds a quantity sub-row under the item. |
 | `memo_currency` | Optional ISO code, e.g. `"EUR"`. Adds a sub-row for the amount in that currency. Display only; totals use the GBP value. |
+| `savings` | Optional `true`. Counts this line (and its children) towards the "savings" figure on the Dashboard. |
 | `ticker` | Optional. Not used yet; reserved for automatic pricing. |
 
 Values are entered month by month in the app's Balance Sheet tab. Liabilities are entered

@@ -18,7 +18,7 @@ from categorise import CONFIG_DIR
 
 SHEET_FILE = CONFIG_DIR / "balance_sheet.json"
 SIDES = ("assets", "liabilities")
-ITEM_KEYS = {"name", "items", "unit", "memo_currency", "ticker"}
+ITEM_KEYS = {"name", "items", "unit", "memo_currency", "ticker", "savings"}
 MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
 TABLE = """
@@ -43,7 +43,8 @@ def load_sheet(path=SHEET_FILE):
     Returns {"assets": [section, ...], "liabilities": [...], "leaves": {name: item}} where a
     section is {"name", "subsections": [{"name", "items": [...]}]}. A section written as a
     plain list becomes one subsection with an empty name. "leaves" are the items that hold
-    values (a parent with "items" is a computed subtotal); each carries its "side".
+    values (a parent with "items" is a computed subtotal); each carries its "side" and
+    whether it counts as "savings" (a flag on a parent covers its children).
     """
     with open(path, encoding="utf-8") as f:
         raw = json.load(f)
@@ -51,23 +52,26 @@ def load_sheet(path=SHEET_FILE):
     if set(raw) != set(SIDES):
         problems.append(f"top-level keys must be exactly {list(SIDES)}, got {list(raw)}")
 
-    def check(item, side, where, depth=0):
+    def check(item, side, where, depth=0, savings=False):
         if not isinstance(item, dict) or not str(item.get("name", "")).strip():
             problems.append(f"{where}: every item needs a non-empty 'name'")
             return
         name = item["name"]
         for key in sorted(set(item) - ITEM_KEYS):
             problems.append(f"{where} / {name}: unknown key '{key}' (allowed: {sorted(ITEM_KEYS)})")
+        if not isinstance(item.get("savings", False), bool):
+            problems.append(f"{where} / {name}: 'savings' must be true or false")
         if name in seen:
             problems.append(f"'{name}' appears more than once; names must be unique")
         seen.add(name)
+        savings = savings or item.get("savings") is True
         if "items" in item:
             if depth:
                 problems.append(f"{where} / {name}: 'items' can only nest one level deep")
             for child in item["items"]:
-                check(child, side, f"{where} / {name}", depth + 1)
+                check(child, side, f"{where} / {name}", depth + 1, savings)
         else:
-            leaves[name] = {**item, "side": side}
+            leaves[name] = {**item, "side": side, "savings": savings}
 
     for side in SIDES:
         sheet[side] = []

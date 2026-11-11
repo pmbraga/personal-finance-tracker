@@ -39,14 +39,14 @@ from pydantic import BaseModel
 
 import balance_sheet
 import categorise
+import metrics
+from metrics import FIXED_GROUPS, INCOME_GROUP
 from balance_sheet import SHEET_FILE
 from categorise import (BANK_MAP_FILE, CATEGORIES_FILE, DB_FILE, PROJECT_ROOT, RULES_FILE,
                         clean_merchant, ensure_schema, find_category, load_categories, set_manual,
                         transfer_group)
 
 UI_FILE = PROJECT_ROOT / "frontend" / "index.html"
-INCOME_GROUP = "Income"          # shown at the top of the P&L
-FIXED_GROUPS = {"Bills"}         # summed into "Total Fixed Expenses"; all other groups are discretionary
 UNCATEGORISED = "__none__"       # filter value meaning "no category yet"
 SORTS = {"date_desc": "date DESC, rowid DESC", "date_asc": "date ASC, rowid ASC",
          "amount_asc": "amount_pence ASC",       # biggest spending first
