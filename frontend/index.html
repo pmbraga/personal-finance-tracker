@@ -158,15 +158,22 @@
       color: var(--pos)
     }
 
-    #pnlTable th:first-child {
+    table.sheet th:first-child {
       position: sticky;
       left: 0;
       background: var(--bg);
       min-width: 210px
     }
 
-    #pnlTable thead th:first-child {
+    table.sheet thead th:first-child,
+    table.sheet tr.group th:first-child {
       background: var(--head)
+    }
+
+    table.sheet thead small {
+      display: block;
+      font-weight: 400;
+      color: var(--muted)
     }
 
     tr.group th,
@@ -188,6 +195,61 @@
     tr.cat td[data-cat]:hover {
       background: var(--sub);
       text-decoration: underline
+    }
+
+    tr.subhead th {
+      font-weight: 600;
+      padding-top: 12px
+    }
+
+    tr.child th {
+      padding-left: 44px;
+      font-weight: 400
+    }
+
+    tr.sub th,
+    tr.sub td {
+      color: var(--muted);
+      font-size: 12px;
+      font-style: italic;
+      border-bottom: none
+    }
+
+    tr.sub th {
+      padding-left: 44px;
+      text-align: right;
+      padding-right: 16px
+    }
+
+    tr.subtotal th,
+    tr.subtotal td {
+      font-weight: 600;
+      border-top: 1px solid var(--fg)
+    }
+
+    td.edit {
+      cursor: text;
+      min-width: 86px
+    }
+
+    td.edit:hover {
+      background: var(--sub);
+      box-shadow: inset 0 0 0 1px var(--line)
+    }
+
+    td.edit input {
+      width: 100%;
+      min-width: 80px;
+      text-align: right;
+      padding: 1px 4px;
+      border-radius: 4px;
+      border-color: var(--accent)
+    }
+
+    .note {
+      color: var(--muted);
+      font-size: 12px;
+      margin-top: 10px
     }
 
     tr.total th,
@@ -305,7 +367,7 @@
     <nav>
       <button class="tab" data-tab="dash" disabled title="Coming soon">Dashboard</button>
       <button class="tab active" data-tab="pnl">P&amp;L</button>
-      <button class="tab" data-tab="bs" disabled title="Coming soon">Balance Sheet</button>
+      <button class="tab" data-tab="bs">Balance Sheet</button>
       <button class="tab" data-tab="vis" disabled title="Coming soon">Visualisations</button>
       <button class="tab" data-tab="sav" disabled title="Coming soon">Savings</button>
       <button class="tab" data-tab="tx">Transactions</button>
@@ -322,8 +384,18 @@
         <span style="color:var(--muted)">Click a group to collapse it. Click an amount to see its transactions.</span>
       </div>
       <div class="wrap">
-        <table id="pnlTable"></table>
+        <table id="pnlTable" class="sheet"></table>
       </div>
+    </section>
+    <section id="bs" hidden>
+      <div class="bar"><label>Year <select id="bsYear"></select></label>
+        <span style="color:var(--muted)">Click a cell to enter a balance as at the first business day of the month.
+          Enter saves, Escape cancels. Liabilities are entered as positive numbers.</span>
+      </div>
+      <div class="wrap">
+        <table id="bsTable" class="sheet"></table>
+      </div>
+      <p id="bsNote" class="note" hidden></p>
     </section>
     <section id="tx" hidden>
       <div class="bar">
@@ -378,7 +450,8 @@
     const accountName = a => ACCOUNT_NAMES[a] || a.charAt(0).toUpperCase() + a.slice(1);
     const SOURCE_NAMES = { manual: 'manual', transfer: 'transfer', rule: 'rule', bank_map: 'bank' };
     const sourceName = s => SOURCE_NAMES[s] || s || '–';
-    let meta, year, catOptions = '', pnlDirty = true, txLoaded = false;
+    let meta, year, catOptions = '', pnlDirty = true, txLoaded = false, tab = 'pnl';
+    let bsYear, bsData = null, bsRows = {};      // bsRows: item name -> its row in bsData (for editing)
     const T = { search: '', account: '', month: '', category: '', sort: 'date_desc', offset: 0, limit: 100 };
 
     async function api(url, opts) {
@@ -421,9 +494,12 @@
       const d = await api('/api/pnl?year=' + year);
       renderPnl(d); setCoverage(d.coverage); pnlDirty = false;
     }
+    function toggleGroup(group) {
+      group.closest('table').querySelectorAll('.' + group.dataset.g).forEach(r => r.hidden = !r.hidden);
+    }
     $('#pnlTable').addEventListener('click', e => {
       const group = e.target.closest('tr.group');
-      if (group) { document.querySelectorAll('.' + group.dataset.g).forEach(r => r.hidden = !r.hidden); return; }
+      if (group) { toggleGroup(group); return; }
       const td = e.target.closest('td[data-cat]');
       if (td) openTx({ category: td.dataset.cat, month: `${year}-${String(+td.dataset.m + 1).padStart(2, '0')}` });
     });
@@ -477,11 +553,102 @@
     $('#prev').onclick = () => { T.offset = Math.max(0, T.offset - T.limit); loadTx(); };
     $('#next').onclick = () => { T.offset += T.limit; loadTx(); };
 
+    /* ---------- Balance Sheet tab ---------- */
+    const qty = v => v == null ? '' : Number(v).toLocaleString('en-GB', { maximumFractionDigits: 8 });
+    const amt = v => v == null ? '' : Number(v).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const bsCells = (months, item, field) => months.map((v, i) => {
+      const text = field === 'quantity' ? qty(v) : field === 'memo' ? amt(v) : v == null ? '' : money(v);
+      const edit = item ? ` class="n edit" data-item="${esc(item)}" data-m="${i}" data-field="${field || 'value'}"` : ` class="n ${v < 0 ? 'neg' : ''}"`;
+      return `<td${edit}>${text}</td>`;
+    }).join('');
+    const bsTr = (cls, label, months, item, field) => `<tr class="${cls}"><th>${esc(label)}</th>${bsCells(months, item, field)}</tr>`;
+
+    function renderBs(d) {
+      bsData = d; bsRows = {};
+      let g = 0, h = `<thead><tr><th>${d.year}</th>${MONTHS.map((m, i) =>
+        `<th class="n">${m}<small>${d.as_of[i].slice(8)}/${d.as_of[i].slice(5, 7)}</small></th>`).join('')}</tr></thead><tbody>`;
+      const leaf = (r, cls) => {                       // a value line plus its optional quantity / memo sub-rows
+        bsRows[r.item] = r;
+        h += bsTr(cls, r.item, r.months, r.item);
+        if (r.quantity) h += bsTr(cls.replace(/\b(cat|child)\b/, 'sub'), r.unit, r.quantity, r.item, 'quantity');
+        if (r.memo) h += bsTr(cls.replace(/\b(cat|child)\b/, 'sub'), r.memo_currency, r.memo, r.item, 'memo');
+      };
+      const side = (name, s) => {
+        h += `<tr class="group"><th>${esc(name)}</th><td colspan="12"></td></tr>`;
+        s.sections.forEach(sec => {
+          const id = 'b' + g++;
+          h += `<tr class="group" data-g="${id}"><th>▾ ${esc(sec.name)}</th>${bsCells(sec.months)}</tr>`;
+          sec.subsections.forEach(sub => {
+            if (sub.name) h += `<tr class="subhead ${id}"><th>${esc(sub.name)}</th><td colspan="12"></td></tr>`;
+            sub.rows.forEach(r => {
+              if (!r.children) return leaf(r, 'cat ' + id);
+              h += bsTr('cat ' + id, r.item, r.months);   // computed from its children, so not editable
+              r.children.forEach(c => leaf(c, 'child ' + id));
+            });
+            if (sub.name) h += bsTr('subtotal ' + id, 'Total ' + sub.name, sub.months);
+          });
+          h += bsTr('subtotal ' + id, 'Total ' + sec.name, sec.months);
+        });
+        h += bsTr('total', 'Total ' + name, s.months);
+      };
+      side('Assets', d.assets);
+      side('Liabilities', d.liabilities);
+      h += bsTr('total', 'Net assets', d.net);
+      h += bsTr('memo', 'Change from previous month', d.change);
+      $('#bsTable').innerHTML = h + '</tbody>';
+      const note = $('#bsNote');
+      note.hidden = !d.orphans.length;
+      note.textContent = d.orphans.length ? `Entries exist for lines no longer in balance_sheet.json: ${d.orphans.join(', ')}` : '';
+      $('#bsYear').innerHTML = d.years.map(y => `<option${y === d.year ? ' selected' : ''}>${y}</option>`).join('');
+      bsYear = d.year;
+    }
+    async function loadBs() { renderBs(await api('/api/balance_sheet' + (bsYear ? '?year=' + bsYear : ''))); }
+
+    function editCell(td) {
+      if (td.querySelector('input')) return;
+      const { item, m, field } = td.dataset, row = bsRows[item], i = +m;
+      const current = field === 'value' ? row.months[i] : field === 'quantity' ? row.quantity[i] : row.memo[i];
+      const inp = document.createElement('input');
+      inp.value = current == null ? '' : field === 'value' ? (current / 100).toFixed(2) : String(current);
+      td.textContent = ''; td.appendChild(inp); inp.focus(); inp.select();
+      let done = false;
+      const finish = async save => {
+        if (done) return; done = true;
+        if (!save) return renderBs(bsData);
+        const raw = inp.value.replace(/[£,\s]/g, '').replace(/^\((.*)\)$/, '-$1');  // "(58.28)" means negative
+        const n = raw === '' ? null : Number(raw);
+        if (raw !== '' && !Number.isFinite(n)) { alert(`"${inp.value}" is not a number`); return renderBs(bsData); }
+        const body = { value_pence: row.months[i], quantity: row.quantity ? row.quantity[i] : null, memo_amount: row.memo ? row.memo[i] : null };
+        if (field === 'value') body.value_pence = n == null ? null : Math.round(n * 100);
+        else body[field === 'quantity' ? 'quantity' : 'memo_amount'] = n;
+        // a quantity or memo without a value would be lost (clearing the value clears the cell), so keep a zero
+        if (body.value_pence == null && (body.quantity != null || body.memo_amount != null)) body.value_pence = 0;
+        try {
+          const month = `${bsData.year}-${String(i + 1).padStart(2, '0')}`;
+          renderBs(await api(`/api/balances/${encodeURIComponent(item)}/${month}`, {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
+          toast('Saved');
+        } catch (e) { alert(e.message); renderBs(bsData); }
+      };
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') finish(true); else if (e.key === 'Escape') finish(false); });
+      inp.addEventListener('blur', () => finish(true));
+    }
+    $('#bsTable').addEventListener('click', e => {
+      const group = e.target.closest('tr.group');
+      if (group && group.dataset.g) return toggleGroup(group);
+      const td = e.target.closest('td.edit');
+      if (td) editCell(td);
+    });
+    $('#bsYear').onchange = () => { bsYear = +$('#bsYear').value; loadBs().catch(e => alert(e.message)); };
+
     /* ---------- shell ---------- */
     function showTab(name) {
+      tab = name;
+      history.replaceState(null, '', '#' + name);     // so a tab can be bookmarked or reloaded
       document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
-      $('#pnl').hidden = name !== 'pnl'; $('#tx').hidden = name !== 'tx';
+      for (const id of ['pnl', 'bs', 'tx']) $('#' + id).hidden = name !== id;
       if (name === 'pnl' && pnlDirty) loadPnl().catch(e => alert(e.message));
+      if (name === 'bs' && !bsData) loadBs().catch(e => alert(e.message));
       if (name === 'tx') loadTx().catch(e => alert(e.message));
     }
     document.querySelectorAll('.tab').forEach(b => b.onclick = () => showTab(b.dataset.tab));
@@ -490,7 +657,7 @@
       try {
         const r = await api('/api/recategorise', { method: 'POST' });
         setCoverage(r.coverage); pnlDirty = true; toast('Rules re-applied');
-        showTab($('#pnl').hidden ? 'tx' : 'pnl');
+        showTab(tab === 'bs' ? 'pnl' : tab);
       } catch (e) { alert(e.message); }
     };
 
@@ -505,7 +672,9 @@
         $('#category').innerHTML = `<option value="">All categories</option><option value="${NONE}">Uncategorised only</option>` +
           meta.groups.map(g => `<optgroup label="${esc(g.group)}">${g.categories.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</optgroup>`).join('');
         setCoverage(meta.coverage); syncControls();
-        await loadPnl();
+        const wanted = location.hash.slice(1);
+        if (wanted && wanted !== 'pnl' && $(`.tab[data-tab="${wanted}"]:not(:disabled)`)) showTab(wanted);
+        else await loadPnl();
       } catch (e) { $('main').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
     })();
   </script>
