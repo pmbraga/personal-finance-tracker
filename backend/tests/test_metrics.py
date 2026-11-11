@@ -69,6 +69,8 @@ def test_totals_and_average_through_a_chosen_month(con):
     assert by["Bills"]["average"] == -80000 and by["Income"]["kind"] == "income"
     assert d["income"] == {"ytd": 400000, "average": 200000}
     assert d["expenses"] == {"ytd": -175000, "average": -87500}
+    assert d["fixed"] == {"ytd": -160000, "average": -80000}                 # Bills
+    assert d["discretionary"] == {"ytd": -15000, "average": -7500}           # everything else
     assert d["net"] == {"ytd": 225000, "average": 112500}
     assert d["uncategorised"] == {"ytd": -2000, "average": -1000}
     assert d["unrecognised"] == {"ytd": -500, "average": -250}

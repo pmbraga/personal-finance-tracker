@@ -60,8 +60,8 @@ def expenses(con, groups, categories, year, through):
     category and per group.
 
     groups:     {"Bills": ["Rent", ...], ...} in file order.   categories: {category: group}.
-    Returns {"groups": [...], "income", "expenses", "net", "uncategorised", "unrecognised"} where
-    every line is {"ytd": pence, "average": pence}. Transfers are left out.
+    Returns {"groups": [...], "income", "expenses", "fixed", "discretionary", "net", "uncategorised",
+    "unrecognised"} where every line is {"ytd": pence, "average": pence}. Transfers are left out.
     """
     if not 1 <= through <= 12:
         raise ValueError(f"through must be a month number from 1 to 12, got {through!r}")
@@ -79,7 +79,8 @@ def expenses(con, groups, categories, year, through):
         total = sum(months[:through])
         return {"ytd": total, "average": round(total / through)}
 
-    transfers, result, income, spend = transfer_group(categories), [], [0] * 12, [0] * 12
+    transfers, result = transfer_group(categories), []
+    income, fixed, discretionary = [0] * 12, [0] * 12, [0] * 12
     for group, names in groups.items():
         if group == transfers:
             continue
@@ -89,9 +90,13 @@ def expenses(con, groups, categories, year, through):
                        "rows": [{"category": n, **line(by_category[n])} for n in names], **line(months)})
         if kind == "income":
             income = add([income, months])
+        elif group in FIXED_GROUPS:
+            fixed = add([fixed, months])
         else:
-            spend = add([spend, months])
+            discretionary = add([discretionary, months])
+    spend = add([fixed, discretionary])
     return {"groups": result, "income": line(income), "expenses": line(spend),
+            "fixed": line(fixed), "discretionary": line(discretionary),
             "net": line(add([income, spend])), "uncategorised": line(uncategorised),
             "unrecognised": line(unrecognised)}
 
