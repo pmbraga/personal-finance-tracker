@@ -823,7 +823,7 @@
         tile('Net cash flow', `<span class="${d.net.ytd < 0 ? 'neg' : 'pos'}">${money(d.net.ytd)}</span>`, range) +
         tile('Average expenses', num(d.expenses.average), `per month over ${d.through} month${d.through > 1 ? 's' : ''}`) +
         tile('Average discretionary', num(d.discretionary.average), 'per month, excluding bills') +
-        tile('Savings', money(d.savings.amount), `net paid into ${d.savings.accounts.map(accountName).join(', ')} to end ${monthName(d.savings.through)}`) +
+        tile('Savings', money(d.savings.amount), `to end ${monthName(d.savings.through)}`) +
         tile('Net assets', bs.net == null ? '–' : money(bs.net), asAt) +
         (d.uncategorised.ytd ? tile('Uncategorised', num(d.uncategorised.ytd), 'not included in the totals', 'warn') : '');
 
