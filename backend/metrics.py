@@ -19,6 +19,7 @@ from categorise import transfer_group
 INCOME_GROUP = "Income"          # the group summed as income
 FIXED_GROUPS = {"Bills"}         # summed as fixed expenses; everything else is discretionary
 BUDGET_GROUP = "Bills"           # the only group with expected monthly amounts
+SAVINGS_ACCOUNTS = ("trading212",)   # "savings" = money moved into these accounts and not taken out again
 
 TABLES = """
 CREATE TABLE IF NOT EXISTS budgets (
@@ -120,7 +121,28 @@ def set_budget(con, categories, category, monthly_pence):
 
 
 # ---------------------------------------------------------------------------
-# Savings: the latest balance sheet snapshot
+# Savings: net deposits into the savings accounts
+# ---------------------------------------------------------------------------
+def savings(con, categories, year, through):
+    """Everything transferred into SAVINGS_ACCOUNTS minus everything withdrawn, from the
+    start of the data to the end of month `through` of `year`.
+
+    Counted from the savings account's own statement: its transactions in the transfer
+    group (deposits positive, withdrawals negative). Buys, sells, interest and dividends
+    inside the account are not transfers, so they do not move the figure.
+    """
+    transfers = transfer_group(categories)
+    names = [c for c, g in categories.items() if g == transfers]
+    marks = ", ".join("?" * len(names))
+    total = con.execute(
+        f"SELECT COALESCE(SUM(amount_pence), 0) FROM transactions WHERE account IN ({', '.join('?' * len(SAVINGS_ACCOUNTS))}) "
+        f"AND date <= ? AND category IN ({marks})",
+        (*SAVINGS_ACCOUNTS, f"{year}-{through:02d}-31", *names)).fetchone()[0]
+    return {"amount": total, "through": f"{year}-{through:02d}", "accounts": list(SAVINGS_ACCOUNTS)}
+
+
+# ---------------------------------------------------------------------------
+# Net assets: the latest balance sheet snapshot
 # ---------------------------------------------------------------------------
 def latest_savings(con, sheet):
     """For the most recent month with any balance entry: savings (lines flagged in
@@ -197,4 +219,5 @@ def dashboard(con, groups, categories, sheet, year, through=None, today=None):
             known = [row["expected"] for row in group["rows"] if row["expected"] is not None]
             group["expected"] = sum(known) if known else None
     return {"year": year, "through": through, **spend,
-            "savings": latest_savings(con, sheet), "notes": list_notes(con)}
+            "savings": savings(con, categories, year, through),
+            "balance_sheet": latest_savings(con, sheet), "notes": list_notes(con)}

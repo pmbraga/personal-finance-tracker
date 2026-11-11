@@ -16,8 +16,8 @@ No cloud, no accounts, no API keys. Your data never leaves your machine.
 - **Balance sheet.** Monthly snapshots of what you own and owe, laid out the way you
   choose, entered cell by cell with totals, net assets and month-on-month change.
 - **Dashboard.** Totals and monthly averages per category for any January-to-month range,
-  expected amounts for your bills with a sense check, savings and net assets from the
-  latest balance sheet, and dated notes.
+  expected amounts for your bills with a sense check, net savings paid into your investment
+  account, net assets from the latest balance sheet, and dated notes.
 - **Fast labelling.** Edit categories inline, and apply a label to every uncategorised
   transaction from the same merchant in one click.
 - **Plain SQLite.** Query it with anything you like.
@@ -201,7 +201,7 @@ a list of line items or to named subsections holding lists.
 | `items` | Optional child lines. The parent becomes a computed subtotal. One level only. |
 | `unit` | Optional, e.g. `"shares"`. Adds a quantity sub-row under the line. |
 | `memo_currency` | Optional ISO code. Adds a sub-row for the amount in that currency. Display only. |
-| `savings` | Optional `true`. Counts this line (and its children) towards the "Savings" figure on the Dashboard. |
+| `savings` | Optional `true`. Marks this line (and its children) as savings; reserved for the Budget tab. |
 | `ticker` | Optional. Reserved for automatic pricing; not used yet. |
 
 ---
@@ -257,8 +257,10 @@ the same direction.
 
 **Dashboard tab.** Pick a year and a "through" month; every figure covers January to that
 month inclusive, and the month defaults to the last completed one. Tiles show income,
-expenses, net cash flow, average monthly expenses, average discretionary expenses, and
-savings and net assets as at the latest balance sheet month. Below, one card per group
+expenses, net cash flow, average monthly expenses, average discretionary expenses, savings
+(everything transferred into your investment account minus withdrawals, up to the chosen
+month; the account is `SAVINGS_ACCOUNTS` in `metrics.py`), and net assets as at the latest
+balance sheet month. Below, one card per group
 lists each category's total and monthly average. The Bills card also has an **Expected**
 column you can click to enter what each bill should cost per month, and a **Diff** column
 comparing the average to it. On the right, a notes panel keeps dated notes with titles:

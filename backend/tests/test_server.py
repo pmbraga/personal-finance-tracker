@@ -322,7 +322,8 @@ def test_dashboard_defaults_and_through(pnl_client):
     assert by["Food"]["rows"][0] == {"category": "Groceries", "ytd": -8000, "average": -4000}
     assert d["income"] == {"ytd": 200000, "average": 100000}
     assert d["uncategorised"]["ytd"] == -2000 and d["unrecognised"]["ytd"] == 0   # "Typo" is in March
-    assert d["savings"] == {"month": None, "savings": None, "net": None}
+    assert d["balance_sheet"] == {"month": None, "savings": None, "net": None}
+    assert d["savings"] == {"amount": 0, "through": "2026-02", "accounts": ["trading212"]}
     assert d["notes"] == []
     assert 1 <= pnl_client.get("/api/dashboard").json()["through"] <= 12         # a sensible default
     assert pnl_client.get("/api/dashboard?through=13").status_code == 422
@@ -337,7 +338,7 @@ def test_dashboard_merges_budgets_and_latest_savings(pnl_client):
     bills = next(g for g in d["groups"] if g["group"] == "Bills")
     assert [(r["category"], r.get("expected")) for r in bills["rows"]] == [("Rent", 80000), ("Phone", None)]
     assert bills["expected"] == 80000
-    assert d["savings"] == {"month": "2026-02", "savings": 5000, "net": 4000}
+    assert d["balance_sheet"] == {"month": "2026-02", "savings": 5000, "net": 4000}
     assert pnl_client.put("/api/budgets/Rent", json={"monthly_pence": None}).json() == {"budgets": {}}
     assert pnl_client.put("/api/budgets/Groceries", json={"monthly_pence": 1}).status_code == 422
     assert pnl_client.put("/api/budgets/Nope", json={"monthly_pence": 1}).status_code == 422

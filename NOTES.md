@@ -110,8 +110,10 @@ reported as orphans rather than dropped.
 Pure functions over the database. `expenses()` returns totals and monthly averages from
 January to a chosen month for every category and group, plus income, fixed (Bills),
 discretionary and net lines, with uncategorised and unrecognised spend kept separate.
-`latest_savings()` reads the newest balance sheet month and sums the lines flagged
-`savings` in the layout. The module also owns the `budgets` table (expected monthly
+`savings()` sums the transfer-group transactions on the savings accounts (`SAVINGS_ACCOUNTS`,
+currently Trading 212) up to the chosen month: deposits minus withdrawals, as seen from that
+account's own statement. `latest_savings()` reads the newest balance sheet month for net
+assets (and the lines flagged `savings`, unused by the UI for now). The module also owns the `budgets` table (expected monthly
 amount per Bills category) and the `notes` table. `dashboard()` assembles one payload.
 
 ### 6. Serve: `backend/server.py` + `frontend/index.html`
@@ -316,8 +318,8 @@ price ETF holdings from share counts (ties into item 4).
 ### Dashboard (not in the original plan) — **done**
 
 Year and through-month selectors, summary tiles, per-group cards with totals and monthly
-averages, expected amounts for bills with a sense check, savings and net assets from the
-latest balance sheet, and dated notes. All numbers come from `metrics.py`; the page only
+averages, expected amounts for bills with a sense check, net deposits into Trading 212 as
+savings, net assets from the latest balance sheet, and dated notes. All numbers come from `metrics.py`; the page only
 formats them.
 
 ### 5. Automated Saving / Investment Calculator — **partly covered by the Dashboard**
@@ -327,8 +329,8 @@ investment target, and the gap between what you should have saved and what the b
 sheet shows.
 
 Not built as such, but the Dashboard now shows the pieces side by side: average monthly
-expenses, average discretionary expenses, expected bills, and savings from the balance
-sheet. An emergency-fund target and the gap to it would be a small addition on top of
+expenses, average discretionary expenses, expected bills, and net savings paid into
+Trading 212. An emergency-fund target and the gap to it would be a small addition on top of
 `metrics.py`. The "Budget" and "Analysis" tabs are placeholders for the next steps.
 
 ---

@@ -142,6 +142,22 @@ def test_notes_crud_and_order(con, monkeypatch):
     assert metrics.get_note(con, b) is None
 
 
+def test_savings_is_net_deposits_into_the_savings_account(con):
+    con.executemany("INSERT INTO transactions (txn_id, date, description, amount_pence, account, category) "
+                    "VALUES (?, ?, ?, ?, ?, ?)", [
+        ("a", "2025-11-01", "Deposit", 50000, "trading212", "Between Accounts"),     # earlier year still counts
+        ("b", "2026-01-05", "Deposit", 20000, "trading212", "Between Accounts"),
+        ("c", "2026-02-05", "Withdrawal", -5000, "trading212", "Between Accounts"),
+        ("d", "2026-02-06", "Market buy", -15000, "trading212", None),                 # inside the account: ignored
+        ("e", "2026-02-07", "Interest on cash", 120, "trading212", "Salary"),          # income, not a transfer
+        ("f", "2026-01-05", "TRADING FT", -20000, "bank", "Between Accounts"),         # the bank side: not double counted
+        ("g", "2026-03-01", "Deposit", 99999, "trading212", "Between Accounts"),       # after the chosen month
+    ])
+    assert metrics.savings(con, CATEGORIES, 2026, 2) == {"amount": 65000, "through": "2026-02", "accounts": ["trading212"]}
+    assert metrics.savings(con, CATEGORIES, 2026, 3)["amount"] == 164999
+    assert metrics.savings(con, CATEGORIES, 2025, 10)["amount"] == 0
+
+
 # ---------- the whole dashboard ----------
 
 def test_dashboard_merges_budgets_into_bills(con, tmp_path):
@@ -154,4 +170,4 @@ def test_dashboard_merges_budgets_into_bills(con, tmp_path):
     assert [(r["category"], r["expected"]) for r in bills["rows"]] == [("Rent", 80000), ("Phone", None)]
     assert bills["expected"] == 80000
     assert "expected" not in next(g for g in d["groups"] if g["group"] == "Food")
-    assert d["savings"]["month"] is None and d["notes"] == []
+    assert d["balance_sheet"]["month"] is None and d["savings"]["amount"] == 0 and d["notes"] == []

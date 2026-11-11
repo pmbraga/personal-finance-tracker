@@ -813,8 +813,8 @@
 
     function renderDash(d) {
       dashData = d; dashYear = d.year; dashThrough = d.through;
-      const range = `${MONTHS[0]}–${MONTHS[d.through - 1]} ${d.year}`, sav = d.savings;
-      const asAt = sav.month ? `as at ${monthName(sav.month)}` : 'no balance sheet entries yet';
+      const range = `${MONTHS[0]}–${MONTHS[d.through - 1]} ${d.year}`, bs = d.balance_sheet;
+      const asAt = bs.month ? `as at ${monthName(bs.month)}` : 'no balance sheet entries yet';
       const tile = (label, value, sub, cls = '') =>
         `<div class="tile ${cls}"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${sub}</div></div>`;
       $('#tiles').innerHTML =
@@ -823,8 +823,8 @@
         tile('Net cash flow', `<span class="${d.net.ytd < 0 ? 'neg' : 'pos'}">${money(d.net.ytd)}</span>`, range) +
         tile('Average expenses', num(d.expenses.average), `per month over ${d.through} month${d.through > 1 ? 's' : ''}`) +
         tile('Average discretionary', num(d.discretionary.average), 'per month, excluding bills') +
-        tile('Savings', sav.savings == null ? '–' : num(sav.savings), asAt) +
-        tile('Net assets', sav.net == null ? '–' : money(sav.net), asAt) +
+        tile('Savings', money(d.savings.amount), `net paid into ${d.savings.accounts.map(accountName).join(', ')} to end ${monthName(d.savings.through)}`) +
+        tile('Net assets', bs.net == null ? '–' : money(bs.net), asAt) +
         (d.uncategorised.ytd ? tile('Uncategorised', num(d.uncategorised.ytd), 'not included in the totals', 'warn') : '');
 
       const cells = (r, budget, editable) => {
