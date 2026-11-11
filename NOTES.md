@@ -105,7 +105,16 @@ computes net assets and the change against the previous month (January against l
 December). Blank and zero are distinct. Entries whose line was renamed or removed are
 reported as orphans rather than dropped.
 
-### 5. Serve: `backend/server.py` + `frontend/index.html`
+### 5. Dashboard numbers: `backend/metrics.py`
+
+Pure functions over the database. `expenses()` returns totals and monthly averages from
+January to a chosen month for every category and group, plus income, fixed (Bills),
+discretionary and net lines, with uncategorised and unrecognised spend kept separate.
+`latest_savings()` reads the newest balance sheet month and sums the lines flagged
+`savings` in the layout. The module also owns the `budgets` table (expected monthly
+amount per Bills category) and the `notes` table. `dashboard()` assembles one payload.
+
+### 6. Serve: `backend/server.py` + `frontend/index.html`
 
 A FastAPI app serving a single-page UI. See [The web app and API](#the-web-app-and-api).
 
@@ -120,12 +129,14 @@ personal-finance-tracker/
 │   │   └── db_builder.py        CSV -> SQLite ingestion
 │   ├── categorise.py            categorisation engine (manual / transfer / rules / bank map)
 │   ├── balance_sheet.py         balance sheet layout, storage and totals
+│   ├── metrics.py               dashboard numbers, budgets and notes
 │   ├── import_lablels.py        spreadsheet label importer (filename typo is known)
 │   ├── server.py                FastAPI app + API
 │   └── tests/
 │       ├── conftest.py          makes backend/ importable from anywhere
 │       ├── test_server.py       API tests on a synthetic database
-│       └── test_balance_sheet.py
+│       ├── test_balance_sheet.py
+│       └── test_metrics.py
 ├── config.example/              committed starter config (generic, no personal data)
 ├── config/                      git-ignored, your copy of the above
 │   ├── data_schema.json         per-account CSV column mapping, sign convention, date format
@@ -134,7 +145,7 @@ personal-finance-tracker/
 │   ├── bank_category_map.json   bank category -> your category
 │   └── balance_sheet.json       balance sheet lines (sections, items, units, memo currencies)
 ├── frontend/
-│   ├── index.html               the UI (P&L, Balance Sheet and Transactions tabs)
+│   ├── index.html               the UI (Dashboard, P&L, Balance Sheet and Transactions tabs)
 │   └── temp_ui.ipynb            scratch notebook for data-integrity checks (read-only connection)
 ├── data/                        git-ignored
 │   ├── statements/              put CSV exports here
@@ -169,6 +180,10 @@ personal-finance-tracker/
 `balances`: `item`, `month` (YYYY-MM), `as_of`, `value_pence`, `quantity`, `memo_amount`.
 Primary key is item + month. Liabilities positive. No row means blank.
 
+`budgets`: `category` (PK), `monthly_pence`. Bills categories only.
+
+`notes`: `note_id`, `title`, `body`, `created_at`, `updated_at`.
+
 ---
 
 ## Configuration
@@ -202,12 +217,17 @@ a list of items or named subsections of items. An item has `name`, and optionall
 
 ## The web app and API
 
-The UI has three working tabs:
+The UI has four working tabs (Budget and Analysis are placeholders):
 
 - **P&L**: a 12-month table for a chosen year, grouped as in `categories.json`, with
   totals for fixed, discretionary, total expenses and net cash flow. Uncategorised,
   unrecognised and transfer rows are shown below the totals for checking but excluded
   from them. Click a group to collapse it, click an amount to jump to those transactions.
+- **Dashboard**: year and through-month selectors; tiles for income, expenses, net,
+  average expenses, average discretionary, savings and net assets; one card per group in a
+  fixed order (as many per row as fit, short last row centred, rows share a height so the
+  total lines align); Bills card with click-to-edit expected amounts and a Diff column;
+  dated notes panel with a dropdown, autosave and two-click delete.
 - **Balance Sheet**: a 12-month grid of the lines in `balance_sheet.json`, with subtotals,
   net assets and month-on-month change. Click-to-edit cells save straight to the
   `balances` table; each save redraws the year from the server's response.
@@ -227,6 +247,10 @@ The header shows uncategorised coverage and a "Re-run rules" button.
 | POST   | `/api/recategorise`        | re-run `categorise.py`                               |
 | GET    | `/api/balance_sheet?year=` | the balance sheet as numbers (pence, blanks null)     |
 | PUT    | `/api/balances/{item}/{month}` | `{"value_pence", "quantity", "memo_amount"}`, null value clears |
+| GET    | `/api/dashboard?year=&through=` | totals and averages Jan..through, budgets, savings, notes |
+| PUT    | `/api/budgets/{category}` | `{"monthly_pence"}`, Bills only, null clears |
+| GET/POST | `/api/notes` | list / create |
+| GET/PUT/DELETE | `/api/notes/{id}` | read / change / delete |
 | GET    | `/api/dev/version`         | dev mode only, drives auto-reload                    |
 
 ---
@@ -289,15 +313,23 @@ cell by cell in the app, totals and net assets computed server-side. Values are 
 derived. Next steps: suggest bank balances from an opening balance plus transactions, and
 price ETF holdings from share counts (ties into item 4).
 
-### 5. Automated Saving / Investment Calculator — **not started**
+### Dashboard (not in the original plan) — **done**
+
+Year and through-month selectors, summary tiles, per-group cards with totals and monthly
+averages, expected amounts for bills with a sense check, savings and net assets from the
+latest balance sheet, and dated notes. All numbers come from `metrics.py`; the page only
+formats them.
+
+### 5. Automated Saving / Investment Calculator — **partly covered by the Dashboard**
 
 Planned: from average monthly expenses derive the minimum emergency fund, a monthly
 investment target, and the gap between what you should have saved and what the balance
 sheet shows.
 
-The "Savings" tab is still a placeholder. The two inputs now exist: the
-fixed-vs-discretionary split in the P&L for the emergency-fund target, and the balance
-sheet for what you actually hold.
+Not built as such, but the Dashboard now shows the pieces side by side: average monthly
+expenses, average discretionary expenses, expected bills, and savings from the balance
+sheet. An emergency-fund target and the gap to it would be a small addition on top of
+`metrics.py`. The "Budget" and "Analysis" tabs are placeholders for the next steps.
 
 ---
 
@@ -314,9 +346,10 @@ Rough order, each building on the one before.
 3. **Balance sheet.** Done as manual monthly snapshots. Follow-up: derive suggested bank
    balances from transactions and show them beside the entered value, so a mismatch flags
    a missing statement.
-4. **Savings calculator (item 5).** Emergency fund = N months of fixed + discretionary
-   expenses from the P&L. Compare against the balance sheet. Show the gap and a suggested
-   monthly contribution.
+4. **Budget tab and savings calculator (item 5).** Expected amounts for every category,
+   not only Bills; emergency fund = N months of expenses from the Dashboard averages,
+   compared against savings from the balance sheet, with the gap and a suggested monthly
+   contribution.
 5. **ML categoriser (item 2).** Start with scikit-learn TF-IDF over `merchant` +
    `description` + account + amount bucket, trained on manual labels. Add `ml` as a
    `category_source` with a confidence threshold. Review queue in the UI.
@@ -331,8 +364,8 @@ Rough order, each building on the one before.
 
 Found while reviewing the code. None are fixed yet.
 
-- **Placeholder tabs.** Dashboard, Visualisations and Savings are disabled buttons with
-  no sections behind them yet.
+- **Placeholder tabs.** Budget and Analysis are disabled buttons with no sections behind
+  them yet.
 - **Bank holidays.** Balance snapshots are dated the first weekday of the month; UK bank
   holidays (notably 1 January) are not skipped.
 - **Date format fall-through.** In `read_statement()`, a `date_format` outside the two

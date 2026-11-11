@@ -15,6 +15,9 @@ No cloud, no accounts, no API keys. Your data never leaves your machine.
   between your own accounts excluded.
 - **Balance sheet.** Monthly snapshots of what you own and owe, laid out the way you
   choose, entered cell by cell with totals, net assets and month-on-month change.
+- **Dashboard.** Totals and monthly averages per category for any January-to-month range,
+  expected amounts for your bills with a sense check, savings and net assets from the
+  latest balance sheet, and dated notes.
 - **Fast labelling.** Edit categories inline, and apply a label to every uncategorised
   transaction from the same merchant in one click.
 - **Plain SQLite.** Query it with anything you like.
@@ -59,7 +62,7 @@ python backend/server.py
 
 Open <http://127.0.0.1:8000>. The **Transactions** tab lets you label anything that is
 still uncategorised. The **P&L** tab shows the monthly picture. The **Balance Sheet** tab
-is where you enter each month's balances.
+is where you enter each month's balances. The **Dashboard** sums it up.
 
 Whenever you download new statements, repeat steps 2 to 4, or just step 2 and 3 followed
 by the **Re-run rules** button in the app.
@@ -198,6 +201,7 @@ a list of line items or to named subsections holding lists.
 | `items` | Optional child lines. The parent becomes a computed subtotal. One level only. |
 | `unit` | Optional, e.g. `"shares"`. Adds a quantity sub-row under the line. |
 | `memo_currency` | Optional ISO code. Adds a sub-row for the amount in that currency. Display only. |
+| `savings` | Optional `true`. Counts this line (and its children) towards the "Savings" figure on the Dashboard. |
 | `ticker` | Optional. Reserved for automatic pricing; not used yet. |
 
 ---
@@ -251,6 +255,15 @@ through results. Change a category from the dropdown on each row. Tick the check
 also apply that label to every other uncategorised transaction from the same merchant in
 the same direction.
 
+**Dashboard tab.** Pick a year and a "through" month; every figure covers January to that
+month inclusive, and the month defaults to the last completed one. Tiles show income,
+expenses, net cash flow, average monthly expenses, average discretionary expenses, and
+savings and net assets as at the latest balance sheet month. Below, one card per group
+lists each category's total and monthly average. The Bills card also has an **Expected**
+column you can click to enter what each bill should cost per month, and a **Diff** column
+comparing the average to it. On the right, a notes panel keeps dated notes with titles:
+pick one from the dropdown, create or delete, and edits save as you type.
+
 **Balance Sheet tab.** A 12-month grid of the lines in `balance_sheet.json`, with
 subtotals at every level, total assets, total liabilities, net assets and the change from
 the previous month. Click a cell to enter a balance, Enter saves, Escape cancels, empty
@@ -274,6 +287,10 @@ spending negative, income positive.
 | POST  | `/api/recategorise` | re-run categorisation |
 | GET   | `/api/balance_sheet?year=2026` | the balance sheet as numbers; blanks are `null` |
 | PUT   | `/api/balances/{item}/{month}` | body `{"value_pence": 123456, "quantity": null, "memo_amount": null}`; a null value clears the cell |
+| GET   | `/api/dashboard?year=2026&through=10` | totals and averages Jan..through, budgets, latest savings, notes |
+| PUT   | `/api/budgets/{category}` | body `{"monthly_pence": 95000}`; Bills categories only; null clears |
+| GET, POST | `/api/notes` | list notes (newest first) / create one with `{"title", "body"}` |
+| GET, PUT, DELETE | `/api/notes/{id}` | read / change `title` and-or `body` / delete |
 
 ### Development mode
 
@@ -314,6 +331,9 @@ importer is a no-op for files it has already seen, even if they were renamed.
 as `YYYY-MM`, `as_of` date, `value_pence`, optional `quantity` and `memo_amount`).
 Liabilities are stored positive. A missing row is a blank cell, not zero.
 
+**`budgets`** holds the expected monthly amount per Bills category. **`notes`** holds the
+dashboard notes with a title, body and timestamps.
+
 ---
 
 ## Project layout
@@ -323,6 +343,7 @@ backend/
   data_management/db_builder.py   CSV -> SQLite
   categorise.py                   categorisation engine and CLI
   balance_sheet.py                balance sheet layout, storage and totals
+  metrics.py                      dashboard numbers, budgets and notes
   import_lablels.py               spreadsheet label importer
   server.py                       FastAPI app
   tests/                          API tests on a synthetic database
