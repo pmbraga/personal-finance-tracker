@@ -2,6 +2,8 @@
 server.py - the web app: a small API plus the screen (ui/index.html).
 
     python backend/server.py          then open  http://127.0.0.1:8000
+                                      (also starts the Analysis page, a Streamlit app, on port 8501;
+                                      add --no-analysis to skip it)
     python backend/server.py --dev    same, but the page refreshes itself when you save
                                       frontend/index.html, and the server restarts when you
                                       save a .py file (for when you are editing the app)
@@ -28,9 +30,13 @@ WHAT THE API OFFERS (the screen uses these; you can also open them in a browser)
 All money is sent as whole pence. Spending is negative, income is positive.
 """
 import argparse
+import atexit
+import importlib.util
 import json
 import os
 import sqlite3
+import subprocess
+import sys
 import time
 from collections import defaultdict
 from datetime import date
@@ -53,6 +59,8 @@ from categorise import (BANK_MAP_FILE, CATEGORIES_FILE, DB_FILE, PROJECT_ROOT, R
                         transfer_group)
 
 UI_FILE = PROJECT_ROOT / "frontend" / "index.html"
+ANALYSIS_APP = PROJECT_ROOT / "frontend" / "analysis_app.py"
+ANALYSIS_PORT = 8501             # must match ANALYSIS_PORT in frontend/index.html
 UNCATEGORISED = "__none__"       # filter value meaning "no category yet"
 SORTS = {"date_desc": "date DESC, rowid DESC", "date_asc": "date ASC, rowid ASC",
          "amount_asc": "amount_pence ASC",       # biggest spending first
@@ -413,11 +421,26 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
 
 app = create_app(dev=os.environ.get("FINANCE_DEV") == "1")
 
+
+def start_analysis():
+    """Run the Streamlit Analysis page alongside this server, and stop it when we stop."""
+    if importlib.util.find_spec("streamlit") is None:
+        print("Analysis tab disabled: streamlit is not installed (pip install -r reqs.txt)")
+        return
+    process = subprocess.Popen(
+        [sys.executable, "-m", "streamlit", "run", str(ANALYSIS_APP),
+         "--server.port", str(ANALYSIS_PORT), "--server.address", "127.0.0.1"],
+        cwd=PROJECT_ROOT, stdout=subprocess.DEVNULL)   # cwd: picks up .streamlit/config.toml
+    atexit.register(process.terminate)
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run the finance app")
     parser.add_argument("--dev", action="store_true",
                         help="auto-refresh the page and restart the server when files are saved")
+    parser.add_argument("--no-analysis", action="store_true", help="don't start the Streamlit Analysis page")
     args = parser.parse_args()
+    if not args.no_analysis:
+        start_analysis()
     print("Open http://127.0.0.1:8000 in your browser (Ctrl+C to stop)")
     if args.dev:
         os.environ["FINANCE_DEV"] = "1"       # read by the restarted server process above

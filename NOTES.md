@@ -121,7 +121,17 @@ average over a chosen start..end period, the spend in a chosen month and its dif
 from the target (pence and percent of target; positive = under budget), with group
 totals, an overall total and the unallocated share.
 
-### 6. Serve: `backend/server.py` + `frontend/index.html`
+### 6. Analysis: `backend/analysis.py` + `frontend/analysis_app.py`
+
+A Streamlit page embedded in the Analysis tab through an iframe (the only HTML involved).
+`analysis.py` returns pandas DataFrames in pounds from a read-only connection;
+`analysis_app.py` lays out controls and Plotly charts. `server.py` starts Streamlit on port
+8501 next to itself (`--no-analysis` to skip). `.streamlit/config.toml` sets separate light
+and dark themes (a plain `[theme]` section would force light) and watches `backend/` so
+edits to `analysis.py` reload the page. Current content: monthly spending by group with
+income, and a category trend with a rolling average that looks back before the period.
+
+### 7. Serve: `backend/server.py` + `frontend/index.html`
 
 A FastAPI app serving a single-page UI. See [The web app and API](#the-web-app-and-api).
 
@@ -137,13 +147,15 @@ personal-finance-tracker/
 │   ├── categorise.py            categorisation engine (manual / transfer / rules / bank map)
 │   ├── balance_sheet.py         balance sheet layout, storage and totals
 │   ├── metrics.py               dashboard numbers, budgets and notes
+│   ├── analysis.py              Analysis tab numbers (DataFrames, read-only connection)
 │   ├── import_lablels.py        spreadsheet label importer (filename typo is known)
 │   ├── server.py                FastAPI app + API
 │   └── tests/
 │       ├── conftest.py          makes backend/ importable from anywhere
 │       ├── test_server.py       API tests on a synthetic database
 │       ├── test_balance_sheet.py
-│       └── test_metrics.py
+│       ├── test_metrics.py
+│       └── test_analysis.py     includes a headless Streamlit smoke test
 ├── config.example/              committed starter config (generic, no personal data)
 ├── config/                      git-ignored, your copy of the above
 │   ├── data_schema.json         per-account CSV column mapping, sign convention, date format
@@ -152,7 +164,8 @@ personal-finance-tracker/
 │   ├── bank_category_map.json   bank category -> your category
 │   └── balance_sheet.json       balance sheet lines (sections, items, units, memo currencies)
 ├── frontend/
-│   ├── index.html               the UI (Dashboard, P&L, Balance Sheet and Transactions tabs)
+│   ├── index.html               the UI (all tabs; Analysis is an iframe)
+│   ├── analysis_app.py          the Analysis tab, a Streamlit page
 │   └── temp_ui.ipynb            scratch notebook for data-integrity checks (read-only connection)
 ├── data/                        git-ignored
 │   ├── statements/              put CSV exports here
@@ -228,7 +241,7 @@ a list of items or named subsections of items. An item has `name`, and optionall
 
 ## The web app and API
 
-The UI has five working tabs (Analysis is a placeholder):
+The UI has six tabs. Analysis is a Streamlit page in an iframe; the rest are plain HTML/JS:
 
 - **P&L**: a 12-month table for a chosen year, grouped as in `categories.json`, with
   totals for fixed, discretionary, total expenses and net cash flow. Uncategorised,
@@ -288,7 +301,7 @@ Streamlit dashboard.
 | Merchant standardisation       | Done. `clean_merchant()` in `categorise.py`.                           |
 | Rule-based categorisation      | Done, plus transfer detection and bank-category mapping.               |
 | Manual labelling workflow      | Done. Web UI inline editing, bulk-by-merchant, spreadsheet import.     |
-| Plotting spending trends       | **Not started.** No charts yet; the P&L is a table.                    |
+| Plotting spending trends       | **Started.** Analysis tab (Streamlit + Plotly): spending by group, category trend. |
 | Web interface                  | Done, but as FastAPI + vanilla HTML rather than Streamlit. This keeps the whole app in one process with no framework runtime and makes the API reusable by later stages. |
 
 ### 2. ML-Powered Transaction Categoriser — **not started, groundwork in place**
@@ -386,7 +399,8 @@ Rough order, each building on the one before.
 
 Found while reviewing the code. None are fixed yet.
 
-- **Placeholder tab.** Analysis is a disabled button with no section behind it yet.
+- **Analysis port.** The Analysis iframe points at port 8501 on the same host. Behind
+  `tailscale serve`, that port needs its own serve line too.
 - **Bank holidays.** Balance snapshots are dated the first weekday of the month; UK bank
   holidays (notably 1 January) are not skipped.
 - **Date format fall-through.** In `read_statement()`, a `date_format` outside the two

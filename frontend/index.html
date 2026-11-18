@@ -198,6 +198,16 @@
       color: var(--muted)
     }
 
+    #analysisFrame {
+      display: block;
+      width: 100%;
+      height: calc(100vh - 150px);
+      min-height: 600px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--bg)
+    }
+
     tr.group th,
     tr.group td {
       background: var(--head);
@@ -530,7 +540,7 @@
       <button class="tab active" data-tab="pnl">P&amp;L</button>
       <button class="tab" data-tab="bs">Balance Sheet</button>
       <button class="tab" data-tab="budget">Budget</button>
-      <button class="tab" data-tab="analysis" disabled title="Coming soon">Analysis</button>
+      <button class="tab" data-tab="analysis">Analysis</button>
       <button class="tab" data-tab="tx">Transactions</button>
     </nav>
     <div class="status">
@@ -593,6 +603,13 @@
         <table id="budgetTable" class="sheet"></table>
       </div>
     </section>
+    <section id="analysis" hidden>
+      <!-- The Analysis tab is a Streamlit app (frontend/analysis_app.py) shown in this frame.
+           Change the page in Python; nothing here needs editing. -->
+      <iframe id="analysisFrame" title="Analysis"></iframe>
+      <p class="note">If this area stays blank, the Analysis page isn't running: start the app with
+        <code>python backend/server.py</code>, which starts it too.</p>
+    </section>
     <section id="tx" hidden>
       <div class="bar">
         <input id="search" type="search" placeholder="Search description…" size="22">
@@ -642,6 +659,7 @@
     const money = p => p === 0 ? '–' : (p < 0 ? `(${num(p)})` : num(p));   // spending in brackets, like your sheet
     const NONE = '__none__';
     const JSON_H = { 'Content-Type': 'application/json' };
+    const ANALYSIS_PORT = 8501;                  // the Streamlit Analysis page (see backend/server.py)
     // Dashboard card order, three per row. Groups not listed here follow in categories.json order.
     const DASH_ORDER = ['Bills', 'Entertainment', 'Income', 'Shopping', 'Transport', 'Food', 'Other', 'Services'];
     // Account keys are lower-case in the database; show them tidily. Add overrides here as needed.
@@ -1073,7 +1091,10 @@
       tab = name;
       history.replaceState(null, '', '#' + name);     // so a tab can be bookmarked or reloaded
       document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
-      for (const id of ['dash', 'pnl', 'bs', 'budget', 'tx']) $('#' + id).hidden = name !== id;
+      for (const id of ['dash', 'pnl', 'bs', 'budget', 'analysis', 'tx']) $('#' + id).hidden = name !== id;
+      if (name === 'analysis' && !$('#analysisFrame').src)        // load the Streamlit page the first time only
+        $('#analysisFrame').src = `${location.protocol}//${location.hostname}:${ANALYSIS_PORT}/?embed=true&embed_options=` +
+          (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark_theme' : 'light_theme');   // match this page's light/dark
       if (name === 'dash') loadDash().catch(e => alert(e.message));
       if (name === 'budget') loadBudget().catch(e => alert(e.message));
       if (name === 'pnl' && pnlDirty) loadPnl().catch(e => alert(e.message));

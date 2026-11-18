@@ -17,6 +17,8 @@ No cloud, no accounts, no API keys. Your data never leaves your machine.
   choose, entered cell by cell with totals, net assets and month-on-month change.
 - **Budget.** A target share of net income per category, what that is in pounds, the
   monthly average over any period you choose, and the actual spend in any month.
+- **Analysis.** Charts written in Python with Streamlit and Plotly: monthly spending by
+  group against income, and any category's trend with a rolling average.
 - **Dashboard.** Totals and monthly averages per category for any January-to-month range,
   expected amounts for your bills with a sense check, net savings paid into your investment
   account, net assets from the latest balance sheet, and dated notes.
@@ -277,6 +279,17 @@ actual spend in a month you pick, and how that month compares with the target in
 and as a percentage (green under budget, red over). A total row sums the targets, and an unallocated
 line shows what is left for savings. Income and transfer groups are not shown.
 
+**Analysis tab.** A Streamlit page (`frontend/analysis_app.py`) shown inside the app.
+`python backend/server.py` starts it for you on port 8501; add `--no-analysis` to skip it.
+Pick a period with the slider; the page shows totals, monthly spending stacked by group
+with income as a line, and a chosen category's monthly spend with a rolling average. The
+numbers come from `backend/analysis.py`, which reads the database read-only. To work on the
+page on its own, with reload on save:
+
+```bash
+streamlit run frontend/analysis_app.py      # then open http://127.0.0.1:8501
+```
+
 **Balance Sheet tab.** A 12-month grid of the lines in `balance_sheet.json`, with
 subtotals at every level, total assets, total liabilities, net assets and the change from
 the previous month. Click a cell to enter a balance, Enter saves, Escape cancels, empty
@@ -362,12 +375,15 @@ backend/
   categorise.py                   categorisation engine and CLI
   balance_sheet.py                balance sheet layout, storage and totals
   metrics.py                      dashboard numbers, budgets and notes
+  analysis.py                     Analysis tab numbers (DataFrames, read-only)
   import_lablels.py               spreadsheet label importer
   server.py                       FastAPI app
   tests/                          API tests on a synthetic database
 config.example/                   starter schema, categories, rules, bank map
 config/                           your copy of the above (git-ignored)
 frontend/index.html               the UI, no build step
+frontend/analysis_app.py          the Analysis tab (Streamlit)
+.streamlit/config.toml            Streamlit settings: light/dark themes, reload on save
 data/                             your statements and database (git-ignored)
 ```
 
