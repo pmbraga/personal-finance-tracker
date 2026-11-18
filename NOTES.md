@@ -117,7 +117,8 @@ assets (and the lines flagged `savings`, unused by the UI for now). The module a
 amount per Bills category) and the `notes` table. `dashboard()` assembles one payload. `budget()` serves the Budget tab: per expense category,
 the target as entered (`targets` table holds either a percent of net income or a fixed
 amount) with the other form derived from the net income stored in `settings`, the monthly
-average over a chosen start..end period and the spend in a chosen month, with group
+average over a chosen start..end period, the spend in a chosen month and its difference
+from the target (pence and percent of target; positive = under budget), with group
 totals, an overall total and the unallocated share.
 
 ### 6. Serve: `backend/server.py` + `frontend/index.html`

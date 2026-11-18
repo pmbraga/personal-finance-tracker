@@ -372,7 +372,8 @@ def test_budget_endpoints(pnl_client):
     assert (d["months"], d["net_income"], d["month"]) == (2, 250000, "2026-01")
     assert [g["group"] for g in d["groups"]] == ["Bills", "Food"]
     rent = d["groups"][0]["rows"][0]
-    assert rent == {"category": "Rent", "percent": 32.0, "target": 80000, "mode": "percent", "average": -40000, "month": -80000}
+    assert rent == {"category": "Rent", "percent": 32.0, "target": 80000, "mode": "percent", "average": -40000,
+                    "month": -80000, "diff": 0, "diff_percent": 0.0}
     c.put("/api/budget/targets/Phone", json={"amount_pence": 2500})                   # 1% of 250,000
     phone = c.get("/api/budget?start=2026-01&end=2026-02&month=2026-01").json()["groups"][0]["rows"][1]
     assert (phone["percent"], phone["target"], phone["mode"]) == (1.0, 2500, "amount")

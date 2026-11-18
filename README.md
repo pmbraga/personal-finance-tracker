@@ -272,8 +272,9 @@ pick one from the dropdown, create or delete, and edits save as you type.
 **Target %** or **Target £** to set its target, either as a share of net income or as a
 fixed amount; the other column is worked out for you and shown in grey. A percentage
 target moves when net income changes, a fixed amount does not. The table also shows, per
-category and group, the monthly average over a period you pick (from and to month) and
-the actual spend in a month you pick. A total row sums the targets, and an unallocated
+category and group, the monthly average over a period you pick (from and to month), the
+actual spend in a month you pick, and how that month compares with the target in pounds
+and as a percentage (green under budget, red over). A total row sums the targets, and an unallocated
 line shows what is left for savings. Income and transfer groups are not shown.
 
 **Balance Sheet tab.** A 12-month grid of the lines in `balance_sheet.json`, with

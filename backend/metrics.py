@@ -289,7 +289,9 @@ def month_range(start, end):
 
 def budget(con, groups, categories, start, end, month):
     """The Budget tab: per expense category, its target share of net income (and what that
-    is in pence), the monthly average over start..end inclusive, and the spend in `month`.
+    is in pence), the monthly average over start..end inclusive, the spend in `month`, and
+    how that spend compares with the target ("diff" = target minus spend, "diff_percent" =
+    that as a share of the target; positive means under budget).
     Spending is negative, as everywhere else."""
     months = month_range(start, end)
     if not MONTH_RE.match(month):
@@ -322,6 +324,13 @@ def budget(con, groups, categories, start, end, month):
         return {"average": round(sum(period[n] for n in names) / len(months)),
                 "month": sum(chosen[n] for n in names)}
 
+    def vs(line):                 # target minus the month's spend: positive = under budget
+        if line["target"] is None:
+            return {**line, "diff": None, "diff_percent": None}
+        diff = line["target"] + line["month"]          # month is negative spending
+        return {**line, "diff": diff,
+                "diff_percent": round(100 * diff / line["target"], 2) if line["target"] else None}
+
     result, all_rows = [], []
     for group, names in groups.items():
         if group in (INCOME_GROUP, transfers):
@@ -329,12 +338,12 @@ def budget(con, groups, categories, start, end, month):
         rows = []
         for n in names:
             percent, amount, mode = resolve(n)
-            rows.append({"category": n, "percent": percent, "target": amount, "mode": mode, **spend([n])})
-        result.append({"group": group, "rows": rows, "percent": sums(rows, "percent"),
-                       "target": sums(rows, "target"), **spend(names)})
+            rows.append(vs({"category": n, "percent": percent, "target": amount, "mode": mode, **spend([n])}))
+        result.append(vs({"group": group, "rows": rows, "percent": sums(rows, "percent"),
+                          "target": sums(rows, "target"), **spend(names)}))
         all_rows += rows
-    total = {"percent": sums(all_rows, "percent"), "target": sums(all_rows, "target"),
-             **spend([r["category"] for r in all_rows])}
+    total = vs({"percent": sums(all_rows, "percent"), "target": sums(all_rows, "target"),
+                **spend([r["category"] for r in all_rows])})
     unallocated = None if total["target"] is None else {
         "percent": None if total["percent"] is None else round(100 - total["percent"], 2),
         "target": income - total["target"]}

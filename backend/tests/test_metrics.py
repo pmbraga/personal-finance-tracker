@@ -217,13 +217,18 @@ def test_budget_table(con):
     assert (d["months"], d["net_income"]) == (2, 200000)
     assert [g["group"] for g in d["groups"]] == ["Bills", "Food"]              # no income, no transfers
     rent, phone = d["groups"][0]["rows"]
-    assert rent == {"category": "Rent", "percent": 40, "target": 80000, "mode": "percent", "average": -80000, "month": -85000}
-    assert phone == {"category": "Phone", "percent": None, "target": None, "mode": None, "average": 0, "month": 0}
+    assert rent == {"category": "Rent", "percent": 40, "target": 80000, "mode": "percent", "average": -80000,
+                    "month": -85000, "diff": -5000, "diff_percent": -6.25}                     # 50 over budget
+    assert phone == {"category": "Phone", "percent": None, "target": None, "mode": None, "average": 0, "month": 0,
+                     "diff": None, "diff_percent": None}                                       # no target, no diff
     assert d["groups"][0]["percent"] == 40 and d["groups"][0]["target"] == 80000
     groceries = d["groups"][1]["rows"][0]
     assert (groceries["percent"], groceries["target"], groceries["mode"]) == (12.5, 25000, "amount")
     assert (groceries["average"], groceries["month"]) == (-5000, -30000)      # Jan only in the period; March chosen
-    assert d["total"] == {"percent": 52.5, "target": 105000, "average": -85000, "month": -115000}
+    assert (groceries["diff"], groceries["diff_percent"]) == (-5000, -20.0)
+    assert (d["groups"][0]["diff"], d["groups"][0]["diff_percent"]) == (-5000, -6.25)
+    assert d["total"] == {"percent": 52.5, "target": 105000, "average": -85000, "month": -115000,
+                          "diff": -10000, "diff_percent": -9.52}
     assert d["unallocated"] == {"percent": 47.5, "target": 95000}
     metrics.set_setting(con, metrics.NET_INCOME_KEY, 0)                          # no income: amounts stay, shares unknown
     d = metrics.budget(con, GROUPS, CATEGORIES, "2026-01", "2026-02", "2026-03")
