@@ -171,3 +171,76 @@ def test_dashboard_merges_budgets_into_bills(con, tmp_path):
     assert bills["expected"] == 80000
     assert "expected" not in next(g for g in d["groups"] if g["group"] == "Food")
     assert d["balance_sheet"]["month"] is None and d["savings"]["amount"] == 0 and d["notes"] == []
+
+
+# ---------- budget ----------
+
+def test_month_range():
+    assert metrics.month_range("2025-11", "2026-02") == ["2025-11", "2025-12", "2026-01", "2026-02"]
+    assert metrics.month_range("2026-03", "2026-03") == ["2026-03"]
+    with pytest.raises(ValueError, match="starts"):
+        metrics.month_range("2026-04", "2026-03")
+    with pytest.raises(ValueError, match="YYYY-MM"):
+        metrics.month_range("2026-13", "2026-12")
+
+
+def test_targets_and_net_income(con):
+    assert metrics.net_income(con) == 0
+    metrics.set_setting(con, metrics.NET_INCOME_KEY, 300000)
+    assert metrics.net_income(con) == 300000
+    metrics.set_target(con, CATEGORIES, "Rent", percent=30)
+    metrics.set_target(con, CATEGORIES, "Rent", percent=32.5)
+    assert metrics.targets(con) == {"Rent": {"percent": 32.5, "amount_pence": None}}
+    metrics.set_target(con, CATEGORIES, "Rent", amount_pence=95000)                 # switching to a fixed amount
+    assert metrics.targets(con) == {"Rent": {"percent": None, "amount_pence": 95000}}
+    for bad, msg in [("Salary", "expense"), ("Between Accounts", "expense"), ("Nope", "expense")]:
+        with pytest.raises(ValueError, match=msg):
+            metrics.set_target(con, CATEGORIES, bad, percent=10)
+    with pytest.raises(ValueError, match="0 and 100"):
+        metrics.set_target(con, CATEGORIES, "Rent", percent=101)
+    with pytest.raises(ValueError, match="not both"):
+        metrics.set_target(con, CATEGORIES, "Rent", percent=10, amount_pence=100)
+    with pytest.raises(ValueError, match="negative"):
+        metrics.set_target(con, CATEGORIES, "Rent", amount_pence=-1)
+    metrics.set_target(con, CATEGORIES, "Rent")
+    assert metrics.targets(con) == {}
+
+
+def test_budget_table(con):
+    add(con, [("2026-01-02", -800, "Rent"), ("2026-02-02", -800, "Rent"), ("2026-03-02", -850, "Rent"),
+              ("2026-01-10", -100, "Groceries"), ("2026-03-10", -300, "Groceries"),
+              ("2026-02-01", 2000, "Salary"), ("2026-02-03", -500, "Between Accounts"), ("2026-02-15", -20, None)])
+    metrics.set_setting(con, metrics.NET_INCOME_KEY, 200000)
+    metrics.set_target(con, CATEGORIES, "Rent", percent=40)
+    metrics.set_target(con, CATEGORIES, "Groceries", amount_pence=25000)        # a fixed amount: 12.5% of 2,000
+    d = metrics.budget(con, GROUPS, CATEGORIES, "2026-01", "2026-02", "2026-03")
+    assert (d["months"], d["net_income"]) == (2, 200000)
+    assert [g["group"] for g in d["groups"]] == ["Bills", "Food"]              # no income, no transfers
+    rent, phone = d["groups"][0]["rows"]
+    assert rent == {"category": "Rent", "percent": 40, "target": 80000, "mode": "percent", "average": -80000, "month": -85000}
+    assert phone == {"category": "Phone", "percent": None, "target": None, "mode": None, "average": 0, "month": 0}
+    assert d["groups"][0]["percent"] == 40 and d["groups"][0]["target"] == 80000
+    groceries = d["groups"][1]["rows"][0]
+    assert (groceries["percent"], groceries["target"], groceries["mode"]) == (12.5, 25000, "amount")
+    assert (groceries["average"], groceries["month"]) == (-5000, -30000)      # Jan only in the period; March chosen
+    assert d["total"] == {"percent": 52.5, "target": 105000, "average": -85000, "month": -115000}
+    assert d["unallocated"] == {"percent": 47.5, "target": 95000}
+    metrics.set_setting(con, metrics.NET_INCOME_KEY, 0)                          # no income: amounts stay, shares unknown
+    d = metrics.budget(con, GROUPS, CATEGORIES, "2026-01", "2026-02", "2026-03")
+    assert (d["groups"][1]["rows"][0]["percent"], d["groups"][1]["rows"][0]["target"]) == (None, 25000)
+    assert rent["target"] == 80000 and d["groups"][0]["rows"][0]["target"] == 0
+    metrics.set_target(con, CATEGORIES, "Rent"); metrics.set_target(con, CATEGORIES, "Groceries")
+    d = metrics.budget(con, GROUPS, CATEGORIES, "2026-01", "2026-02", "2026-03")
+    assert d["total"]["percent"] is None and d["unallocated"] is None
+
+
+def test_targets_table_from_the_first_version_is_upgraded():
+    con = sqlite3.connect(":memory:")
+    con.executescript(TABLES)
+    con.execute("CREATE TABLE targets (category TEXT PRIMARY KEY, percent REAL NOT NULL)")
+    con.execute("INSERT INTO targets VALUES ('Rent', 30)")
+    metrics.ensure_tables(con)
+    metrics.ensure_tables(con)                                                   # a second run changes nothing
+    assert metrics.targets(con) == {"Rent": {"percent": 30.0, "amount_pence": None}}
+    metrics.set_target(con, CATEGORIES, "Phone", amount_pence=1500)             # used to fail: percent was NOT NULL
+    assert metrics.targets(con)["Phone"] == {"percent": None, "amount_pence": 1500}

@@ -21,6 +21,9 @@ WHAT THE API OFFERS (the screen uses these; you can also open them in a browser)
     GET   /api/dashboard?year=&through=  totals and averages Jan..through, budgets, savings, notes
     PUT   /api/budgets/{category}    expected monthly amount for a Bills category (null clears)
     GET/POST /api/notes, GET/PUT/DELETE /api/notes/{id}   dated notes with a title
+    GET   /api/budget?start=&end=&month=   target share of net income per category vs actual spend
+    PUT   /api/budget/net_income     monthly net income the targets are a share of
+    PUT   /api/budget/targets/{category}   target percent OR amount for one expense category (both null clears)
 
 All money is sent as whole pence. Spending is negative, income is positive.
 """
@@ -89,6 +92,15 @@ class NoteCreate(BaseModel):
 class NoteUpdate(BaseModel):
     title: Optional[str] = None          # only the fields given are changed
     body: Optional[str] = None
+
+
+class NetIncomeUpdate(BaseModel):
+    net_income_pence: int
+
+
+class TargetUpdate(BaseModel):
+    percent: Optional[float] = None      # a share of net income ...
+    amount_pence: Optional[int] = None   # ... or a fixed amount; both null = no target
 
 
 def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULES_FILE,
@@ -362,6 +374,39 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
             if not metrics.delete_note(con, note_id):
                 raise HTTPException(404, "No such note")
         return {"deleted": note_id}
+
+    @app.get("/api/budget")
+    def get_budget(start: Optional[str] = None, end: Optional[str] = None, month: Optional[str] = None):
+        known = load_categories(categories_file)
+        with db() as con:
+            year = latest_year(con)
+            end = end or f"{year}-{metrics.default_through(year):02d}"   # default: this year to the last completed month
+            start, month = start or f"{end[:4]}-01", month or end
+            try:
+                return metrics.budget(con, groups(), known, start, end, month)
+            except ValueError as e:
+                raise HTTPException(422, str(e))
+
+    @app.put("/api/budget/net_income")
+    def put_net_income(body: NetIncomeUpdate):
+        if body.net_income_pence < 0:
+            raise HTTPException(422, "net income cannot be negative")
+        with db() as con:
+            metrics.set_setting(con, metrics.NET_INCOME_KEY, body.net_income_pence)
+            return {"net_income": metrics.net_income(con)}
+
+    @app.put("/api/budget/targets/{category}")
+    def put_target(category: str, body: TargetUpdate):
+        known = load_categories(categories_file)
+        canonical = find_category(category, known)
+        if canonical is None:
+            raise HTTPException(422, f"'{category}' is not in categories.json")
+        with db() as con:
+            try:
+                metrics.set_target(con, known, canonical, body.percent, body.amount_pence)
+            except ValueError as e:
+                raise HTTPException(422, str(e))
+            return {"targets": metrics.targets(con)}
 
     return app
 

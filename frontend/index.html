@@ -177,6 +177,27 @@
       color: var(--muted)
     }
 
+    #budget .wrap {
+      display: inline-block;
+      max-width: 100%
+    }
+
+    #budgetTable {
+      width: auto
+    }
+
+    #budgetTable th:first-child {
+      min-width: 200px
+    }
+
+    #budgetTable td {
+      min-width: 150px
+    }
+
+    #budgetTable td.derived {
+      color: var(--muted)
+    }
+
     tr.group th,
     tr.group td {
       background: var(--head);
@@ -508,7 +529,7 @@
       <button class="tab" data-tab="dash">Dashboard</button>
       <button class="tab active" data-tab="pnl">P&amp;L</button>
       <button class="tab" data-tab="bs">Balance Sheet</button>
-      <button class="tab" data-tab="budget" disabled title="Coming soon">Budget</button>
+      <button class="tab" data-tab="budget">Budget</button>
       <button class="tab" data-tab="analysis" disabled title="Coming soon">Analysis</button>
       <button class="tab" data-tab="tx">Transactions</button>
     </nav>
@@ -558,6 +579,19 @@
         <table id="bsTable" class="sheet"></table>
       </div>
       <p id="bsNote" class="note" hidden></p>
+    </section>
+    <section id="budget" hidden>
+      <div class="bar">
+        <label>Monthly net income £ <input id="netIncome" type="text" inputmode="decimal" size="10" placeholder="0.00"></label>
+        <label>Average from <select id="bStart"></select></label>
+        <label>to <select id="bEnd"></select></label>
+        <label>Month <select id="bMonth"></select></label>
+        <span style="color:var(--muted)">Click a target to edit, as a % of net income or a £ amount; the other is worked out
+          for you.</span>
+      </div>
+      <div class="wrap">
+        <table id="budgetTable" class="sheet"></table>
+      </div>
     </section>
     <section id="tx" hidden>
       <div class="bar">
@@ -960,13 +994,88 @@
       } catch (e) { alert(e.message); }
     };
 
+    /* ---------- Budget tab ---------- */
+    let bStart, bEnd, bMonth, budgetData = null;
+    const pct = v => v == null ? '' : `${Number(v).toLocaleString('en-GB', { maximumFractionDigits: 2 })}%`;
+    const spend = v => v == null ? '' : v === 0 ? '–' : num(-v);          // spending shown as a plain positive amount
+    const ymOptions = (months, chosen) => months.map(m => `<option value="${m}"${m === chosen ? ' selected' : ''}>${monthName(m)}</option>`).join('');
+
+    function renderBudget(d) {
+      budgetData = d; bStart = d.start; bEnd = d.end; bMonth = d.month;
+      // the entered target is shown normally, the one derived from it in muted text
+      const target = (r, field, text, editable) => editable
+        ? `<td class="n edit${r.mode && r.mode !== field ? ' derived' : ''}" data-cat="${esc(r.category)}" data-field="${field}">${text}</td>`
+        : `<td class="n">${text}</td>`;
+      const cells = (r, editable) =>
+        target(r, 'percent', pct(r.percent), editable) + target(r, 'amount', r.target == null ? '' : num(r.target), editable) +
+        `<td class="n">${spend(r.average)}</td><td class="n">${spend(r.month)}</td>`;
+      let g = 0, h = `<thead><tr><th>Category</th><th class="n">Target %<small>of ${num(d.net_income)} net</small></th><th class="n">Target £<small>per month</small></th>` +
+        `<th class="n">Monthly avg<small>${esc(monthName(d.start))} – ${esc(monthName(d.end))}</small></th><th class="n">${esc(monthName(d.month))}<small>actual</small></th></tr></thead><tbody>`;
+      d.groups.forEach(grp => {
+        const id = 'u' + g++;
+        h += `<tr class="group" data-g="${id}"><th>▾ ${esc(grp.group)}</th>${cells(grp, false)}</tr>`;
+        grp.rows.forEach(r => h += `<tr class="cat ${id}"><th>${esc(r.category)}</th>${cells(r, true)}</tr>`);
+      });
+      h += `<tr class="total"><th>Total</th>${cells(d.total, false)}</tr>`;
+      if (d.unallocated) {
+        const u = d.unallocated, over = u.target < 0;
+        h += `<tr class="memo${over ? ' warn' : ''}"><th>${over ? 'Over-allocated' : 'Unallocated (savings)'}</th><td class="n">${u.percent == null ? '' : pct(Math.abs(u.percent))}</td><td class="n">${num(u.target)}</td><td></td><td></td></tr>`;
+      }
+      $('#budgetTable').innerHTML = h + '</tbody>';
+      $('#netIncome').value = d.net_income ? (d.net_income / 100).toFixed(2) : '';
+      // period and month choices: every month from the first year with data to the end of the latest
+      const first = Math.min(...meta.years), last = Math.max(...meta.years), months = [];
+      for (let y = first; y <= last; y++) for (let m = 1; m <= 12; m++) months.push(`${y}-${String(m).padStart(2, '0')}`);
+      $('#bStart').innerHTML = ymOptions(months, d.start);
+      $('#bEnd').innerHTML = ymOptions(months, d.end);
+      $('#bMonth').innerHTML = ymOptions(months, d.month);
+    }
+    async function loadBudget() {
+      const q = new URLSearchParams();
+      if (bStart) q.set('start', bStart);
+      if (bEnd) q.set('end', bEnd);
+      if (bMonth) q.set('month', bMonth);
+      renderBudget(await api('/api/budget?' + q));
+    }
+    for (const [sel, key] of [['#bStart', 'bStart'], ['#bEnd', 'bEnd'], ['#bMonth', 'bMonth']])
+      $(sel).onchange = () => {
+        const v = $(sel).value;
+        if (key === 'bStart') bStart = v; else if (key === 'bEnd') bEnd = v; else bMonth = v;
+        if (bStart > bEnd) { alert('The period starts after it ends'); return renderBudget(budgetData); }
+        loadBudget().catch(e => alert(e.message));
+      };
+    $('#netIncome').addEventListener('change', async () => {
+      const raw = $('#netIncome').value.replace(/[£,\s]/g, ''), n = raw === '' ? 0 : Number(raw);
+      if (!Number.isFinite(n) || n < 0) { alert(`"${$('#netIncome').value}" is not an amount`); return renderBudget(budgetData); }
+      try {
+        await api('/api/budget/net_income', { method: 'PUT', headers: JSON_H, body: JSON.stringify({ net_income_pence: Math.round(n * 100) }) });
+        await loadBudget(); toast('Saved');
+      } catch (e) { alert(e.message); renderBudget(budgetData); }
+    });
+    $('#budgetTable').addEventListener('click', e => {
+      const group = e.target.closest('tr.group');
+      if (group) return toggleGroup(group);
+      const td = e.target.closest('td.edit');
+      if (!td || td.querySelector('input')) return;
+      const { cat, field } = td.dataset, row = budgetData.groups.flatMap(g => g.rows).find(r => r.category === cat);
+      const current = field === 'percent' ? row.percent : row.target == null ? null : row.target / 100;
+      inlineEdit(td, current == null ? '' : field === 'percent' ? String(current) : current.toFixed(2), async raw => {
+        const n = raw === '' ? null : Number(raw.replace('%', ''));
+        if (raw !== '' && !Number.isFinite(n)) throw new Error(`"${raw}" is not a number`);
+        const body = field === 'percent' ? { percent: n } : { amount_pence: n == null ? null : Math.round(n * 100) };
+        await api('/api/budget/targets/' + encodeURIComponent(cat), { method: 'PUT', headers: JSON_H, body: JSON.stringify(body) });
+        await loadBudget(); toast('Saved');
+      }, () => renderBudget(budgetData));
+    });
+
     /* ---------- shell ---------- */
     function showTab(name) {
       tab = name;
       history.replaceState(null, '', '#' + name);     // so a tab can be bookmarked or reloaded
       document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
-      for (const id of ['dash', 'pnl', 'bs', 'tx']) $('#' + id).hidden = name !== id;
+      for (const id of ['dash', 'pnl', 'bs', 'budget', 'tx']) $('#' + id).hidden = name !== id;
       if (name === 'dash') loadDash().catch(e => alert(e.message));
+      if (name === 'budget') loadBudget().catch(e => alert(e.message));
       if (name === 'pnl' && pnlDirty) loadPnl().catch(e => alert(e.message));
       if (name === 'bs' && !bsData) loadBs().catch(e => alert(e.message));
       if (name === 'tx') loadTx().catch(e => alert(e.message));

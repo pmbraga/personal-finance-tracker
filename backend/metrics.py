@@ -6,11 +6,14 @@ income positive). Also owns two small tables of things typed on the dashboard:
 
     budgets   the expected monthly amount for each category in the Bills group
     notes     dated notes with a title
+    targets   the Budget tab: what share of net income each expense category should get
+    settings  single values such as monthly net income
 
 Totals and averages cover January up to a chosen month inclusive ("through"). The
 dashboard defaults it to the last completed month, so a half-finished month never drags
 the average down, and you can pick any other month from the dropdown.
 """
+import re
 from collections import defaultdict
 from datetime import date, datetime, timezone
 
@@ -33,11 +36,32 @@ CREATE TABLE IF NOT EXISTS notes (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS targets (
+    category     TEXT PRIMARY KEY,
+    percent      REAL,               -- share of monthly net income, 0 to 100 ...
+    amount_pence INTEGER             -- ... or a fixed amount. Exactly one is set; the other is derived.
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
+NET_INCOME_KEY = "net_income_pence"
+MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
 
 def ensure_tables(con):
     con.executescript(TABLES)
+    # The first version of `targets` had only a NOT NULL percent. Rebuild it so a fixed
+    # amount can be stored on its own, keeping any targets already entered.
+    columns = {r[1]: r for r in con.execute("PRAGMA table_info(targets)")}
+    if "amount_pence" not in columns or columns["percent"][3]:        # [3] = NOT NULL flag
+        con.executescript("""
+            CREATE TABLE targets_new (category TEXT PRIMARY KEY, percent REAL, amount_pence INTEGER);
+            INSERT INTO targets_new (category, percent) SELECT category, percent FROM targets;
+            DROP TABLE targets;
+            ALTER TABLE targets_new RENAME TO targets;
+        """)
 
 
 def _now():
@@ -203,6 +227,119 @@ def update_note(con, note_id, title=None, body=None):
 def delete_note(con, note_id):
     with con:
         return con.execute("DELETE FROM notes WHERE note_id = ?", (note_id,)).rowcount == 1
+
+
+# ---------------------------------------------------------------------------
+# Budget: target share of net income per expense category
+# ---------------------------------------------------------------------------
+def get_setting(con, key, default=None):
+    row = con.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row[0] if row else default
+
+
+def set_setting(con, key, value):
+    with con:
+        con.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, str(value)))
+
+
+def net_income(con):
+    return int(get_setting(con, NET_INCOME_KEY, 0))
+
+
+def targets(con):
+    """{category: {"percent": 12.5, "amount_pence": None}} - one of the two is set per category."""
+    return {c: {"percent": p, "amount_pence": a}
+            for c, p, a in con.execute("SELECT category, percent, amount_pence FROM targets")}
+
+
+def set_target(con, categories, category, percent=None, amount_pence=None):
+    """Save a category's target as a share of net income OR a fixed amount. Neither removes it."""
+    group = categories.get(category)
+    if group is None or group == INCOME_GROUP or group == transfer_group(categories):
+        raise ValueError(f"'{category}' is not an expense category in categories.json")
+    if percent is not None and amount_pence is not None:
+        raise ValueError("give a percent or an amount, not both")
+    if percent is not None and not 0 <= percent <= 100:
+        raise ValueError("percent must be between 0 and 100")
+    if amount_pence is not None and amount_pence < 0:
+        raise ValueError("amount cannot be negative")
+    with con:
+        if percent is None and amount_pence is None:
+            con.execute("DELETE FROM targets WHERE category = ?", (category,))
+        else:
+            con.execute("INSERT OR REPLACE INTO targets VALUES (?, ?, ?)",
+                        (category, None if percent is None else float(percent),
+                         None if amount_pence is None else int(amount_pence)))
+
+
+def month_range(start, end):
+    """['2026-01', ..., '2026-04'] for start='2026-01', end='2026-04'."""
+    for m in (start, end):
+        if not MONTH_RE.match(m):
+            raise ValueError(f"months must be YYYY-MM, got {m!r}")
+    if start > end:
+        raise ValueError(f"the period starts ({start}) after it ends ({end})")
+    y, m = int(start[:4]), int(start[5:])
+    months = []
+    while f"{y}-{m:02d}" <= end:
+        months.append(f"{y}-{m:02d}")
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return months
+
+
+def budget(con, groups, categories, start, end, month):
+    """The Budget tab: per expense category, its target share of net income (and what that
+    is in pence), the monthly average over start..end inclusive, and the spend in `month`.
+    Spending is negative, as everywhere else."""
+    months = month_range(start, end)
+    if not MONTH_RE.match(month):
+        raise ValueError(f"months must be YYYY-MM, got {month!r}")
+    period, chosen = defaultdict(int), defaultdict(int)
+    for ym, category, total in con.execute(
+            "SELECT substr(date, 1, 7), category, SUM(amount_pence) FROM transactions "
+            "WHERE category IS NOT NULL AND (substr(date, 1, 7) BETWEEN ? AND ? OR substr(date, 1, 7) = ?) "
+            "GROUP BY 1, 2", (start, end, month)):
+        if start <= ym <= end:
+            period[category] += total
+        if ym == month:
+            chosen[category] += total
+    income, saved, transfers = net_income(con), targets(con), transfer_group(categories)
+
+    def resolve(name):            # (percent, amount, mode): the entered value and the one derived from it
+        t = saved.get(name)
+        if t is None:
+            return None, None, None
+        if t["percent"] is not None:
+            return t["percent"], round(income * t["percent"] / 100), "percent"
+        amount = t["amount_pence"]
+        return (round(100 * amount / income, 2) if income else None), amount, "amount"
+
+    def sums(rows, key):          # None only when no row has a value
+        known = [r[key] for r in rows if r[key] is not None]
+        return (round(sum(known), 2) if key == "percent" else sum(known)) if known else None
+
+    def spend(names):
+        return {"average": round(sum(period[n] for n in names) / len(months)),
+                "month": sum(chosen[n] for n in names)}
+
+    result, all_rows = [], []
+    for group, names in groups.items():
+        if group in (INCOME_GROUP, transfers):
+            continue
+        rows = []
+        for n in names:
+            percent, amount, mode = resolve(n)
+            rows.append({"category": n, "percent": percent, "target": amount, "mode": mode, **spend([n])})
+        result.append({"group": group, "rows": rows, "percent": sums(rows, "percent"),
+                       "target": sums(rows, "target"), **spend(names)})
+        all_rows += rows
+    total = {"percent": sums(all_rows, "percent"), "target": sums(all_rows, "target"),
+             **spend([r["category"] for r in all_rows])}
+    unallocated = None if total["target"] is None else {
+        "percent": None if total["percent"] is None else round(100 - total["percent"], 2),
+        "target": income - total["target"]}
+    return {"start": start, "end": end, "months": len(months), "month": month,
+            "net_income": income, "groups": result, "total": total, "unallocated": unallocated}
 
 
 # ---------------------------------------------------------------------------

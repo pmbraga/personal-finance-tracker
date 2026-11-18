@@ -114,7 +114,11 @@ discretionary and net lines, with uncategorised and unrecognised spend kept sepa
 currently Trading 212) up to the chosen month: deposits minus withdrawals, as seen from that
 account's own statement. `latest_savings()` reads the newest balance sheet month for net
 assets (and the lines flagged `savings`, unused by the UI for now). The module also owns the `budgets` table (expected monthly
-amount per Bills category) and the `notes` table. `dashboard()` assembles one payload.
+amount per Bills category) and the `notes` table. `dashboard()` assembles one payload. `budget()` serves the Budget tab: per expense category,
+the target as entered (`targets` table holds either a percent of net income or a fixed
+amount) with the other form derived from the net income stored in `settings`, the monthly
+average over a chosen start..end period and the spend in a chosen month, with group
+totals, an overall total and the unallocated share.
 
 ### 6. Serve: `backend/server.py` + `frontend/index.html`
 
@@ -184,6 +188,10 @@ Primary key is item + month. Liabilities positive. No row means blank.
 
 `budgets`: `category` (PK), `monthly_pence`. Bills categories only.
 
+`targets`: `category` (PK), `percent`, `amount_pence` (exactly one set). Expense categories only.
+
+`settings`: `key` (PK), `value`. Currently just `net_income_pence`.
+
 `notes`: `note_id`, `title`, `body`, `created_at`, `updated_at`.
 
 ---
@@ -219,7 +227,7 @@ a list of items or named subsections of items. An item has `name`, and optionall
 
 ## The web app and API
 
-The UI has four working tabs (Budget and Analysis are placeholders):
+The UI has five working tabs (Analysis is a placeholder):
 
 - **P&L**: a 12-month table for a chosen year, grouped as in `categories.json`, with
   totals for fixed, discretionary, total expenses and net cash flow. Uncategorised,
@@ -230,6 +238,10 @@ The UI has four working tabs (Budget and Analysis are placeholders):
   fixed order (as many per row as fit, short last row centred, rows share a height so the
   total lines align); Bills card with click-to-edit expected amounts and a Diff column;
   dated notes panel with a dropdown, autosave and two-click delete.
+- **Budget**: net income input, from/to month selectors for the average, a month selector
+  for actual spend; P&L-style table with collapsible groups, click-to-edit target % or £
+  (the other is derived and shown muted), group totals, overall total and an unallocated
+  (savings) line.
 - **Balance Sheet**: a 12-month grid of the lines in `balance_sheet.json`, with subtotals,
   net assets and month-on-month change. Click-to-edit cells save straight to the
   `balances` table; each save redraws the year from the server's response.
@@ -253,6 +265,9 @@ The header shows uncategorised coverage and a "Re-run rules" button.
 | PUT    | `/api/budgets/{category}` | `{"monthly_pence"}`, Bills only, null clears |
 | GET/POST | `/api/notes` | list / create |
 | GET/PUT/DELETE | `/api/notes/{id}` | read / change / delete |
+| GET    | `/api/budget?start=&end=&month=` | targets, averages over the period, spend in the month |
+| PUT    | `/api/budget/net_income` | `{"net_income_pence"}` |
+| PUT    | `/api/budget/targets/{category}` | `{"percent"}` or `{"amount_pence"}`, expense categories only, `{}` clears |
 | GET    | `/api/dev/version`         | dev mode only, drives auto-reload                    |
 
 ---
@@ -322,7 +337,12 @@ averages, expected amounts for bills with a sense check, net deposits into Tradi
 savings, net assets from the latest balance sheet, and dated notes. All numbers come from `metrics.py`; the page only
 formats them.
 
-### 5. Automated Saving / Investment Calculator — **partly covered by the Dashboard**
+### Budget tab (not in the original plan) — **done**
+
+Target per category as a share of net income or a fixed amount (the other derived), the
+average over any period and the spend in any month. The unallocated share is what is left for savings.
+
+### 5. Automated Saving / Investment Calculator — **partly covered by the Dashboard and Budget**
 
 Planned: from average monthly expenses derive the minimum emergency fund, a monthly
 investment target, and the gap between what you should have saved and what the balance
@@ -348,10 +368,9 @@ Rough order, each building on the one before.
 3. **Balance sheet.** Done as manual monthly snapshots. Follow-up: derive suggested bank
    balances from transactions and show them beside the entered value, so a mismatch flags
    a missing statement.
-4. **Budget tab and savings calculator (item 5).** Expected amounts for every category,
-   not only Bills; emergency fund = N months of expenses from the Dashboard averages,
-   compared against savings from the balance sheet, with the gap and a suggested monthly
-   contribution.
+4. **Savings calculator (item 5).** Emergency fund = N months of expenses from the
+   Dashboard averages, compared against savings, with the gap and a suggested monthly
+   contribution. The Budget tab's unallocated share is the natural input.
 5. **ML categoriser (item 2).** Start with scikit-learn TF-IDF over `merchant` +
    `description` + account + amount bucket, trained on manual labels. Add `ml` as a
    `category_source` with a confidence threshold. Review queue in the UI.
@@ -366,8 +385,7 @@ Rough order, each building on the one before.
 
 Found while reviewing the code. None are fixed yet.
 
-- **Placeholder tabs.** Budget and Analysis are disabled buttons with no sections behind
-  them yet.
+- **Placeholder tab.** Analysis is a disabled button with no section behind it yet.
 - **Bank holidays.** Balance snapshots are dated the first weekday of the month; UK bank
   holidays (notably 1 January) are not skipped.
 - **Date format fall-through.** In `read_statement()`, a `date_format` outside the two

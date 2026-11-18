@@ -360,3 +360,32 @@ def test_notes_endpoints(pnl_client):
     assert c.delete(f"/api/notes/{second['note_id']}").json() == {"deleted": second["note_id"]}
     assert c.delete(f"/api/notes/{second['note_id']}").status_code == 404
     assert c.get("/api/notes/999").status_code == 404 and c.put("/api/notes/999", json={"body": "x"}).status_code == 404
+
+
+# ---------- budget ----------
+
+def test_budget_endpoints(pnl_client):
+    c = pnl_client                                         # fixture: Jan rent 800, groceries 50 (Jan) + 30 (Feb)
+    assert c.put("/api/budget/net_income", json={"net_income_pence": 250000}).json() == {"net_income": 250000}
+    assert c.put("/api/budget/targets/rent", json={"percent": 32}).json() == {"targets": {"Rent": {"percent": 32.0, "amount_pence": None}}}
+    d = c.get("/api/budget?start=2026-01&end=2026-02&month=2026-01").json()
+    assert (d["months"], d["net_income"], d["month"]) == (2, 250000, "2026-01")
+    assert [g["group"] for g in d["groups"]] == ["Bills", "Food"]
+    rent = d["groups"][0]["rows"][0]
+    assert rent == {"category": "Rent", "percent": 32.0, "target": 80000, "mode": "percent", "average": -40000, "month": -80000}
+    c.put("/api/budget/targets/Phone", json={"amount_pence": 2500})                   # 1% of 250,000
+    phone = c.get("/api/budget?start=2026-01&end=2026-02&month=2026-01").json()["groups"][0]["rows"][1]
+    assert (phone["percent"], phone["target"], phone["mode"]) == (1.0, 2500, "amount")
+    assert c.put("/api/budget/targets/Phone", json={"percent": 1, "amount_pence": 1}).status_code == 422
+    c.put("/api/budget/targets/Phone", json={})
+    groceries = d["groups"][1]["rows"][0]
+    assert (groceries["average"], groceries["month"]) == (-4000, -5000)
+    assert d["total"]["percent"] == 32.0 and d["unallocated"] == {"percent": 68.0, "target": 170000}
+    assert c.get("/api/budget").status_code == 200                               # sensible defaults
+    assert c.get("/api/budget?start=2026-03&end=2026-01").status_code == 422
+    assert c.get("/api/budget?month=2026-13").status_code == 422
+    assert c.put("/api/budget/targets/Salary", json={"percent": 5}).status_code == 422
+    assert c.put("/api/budget/targets/Nope", json={"percent": 5}).status_code == 422
+    assert c.put("/api/budget/targets/Rent", json={"percent": 150}).status_code == 422
+    assert c.put("/api/budget/net_income", json={"net_income_pence": -1}).status_code == 422
+    assert c.put("/api/budget/targets/Rent", json={"percent": None}).json() == {"targets": {}}

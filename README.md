@@ -15,6 +15,8 @@ No cloud, no accounts, no API keys. Your data never leaves your machine.
   between your own accounts excluded.
 - **Balance sheet.** Monthly snapshots of what you own and owe, laid out the way you
   choose, entered cell by cell with totals, net assets and month-on-month change.
+- **Budget.** A target share of net income per category, what that is in pounds, the
+  monthly average over any period you choose, and the actual spend in any month.
 - **Dashboard.** Totals and monthly averages per category for any January-to-month range,
   expected amounts for your bills with a sense check, net savings paid into your investment
   account, net assets from the latest balance sheet, and dated notes.
@@ -266,6 +268,14 @@ column you can click to enter what each bill should cost per month, and a **Diff
 comparing the average to it. On the right, a notes panel keeps dated notes with titles:
 pick one from the dropdown, create or delete, and edits save as you type.
 
+**Budget tab.** Enter your monthly net income at the top, then click a category's
+**Target %** or **Target £** to set its target, either as a share of net income or as a
+fixed amount; the other column is worked out for you and shown in grey. A percentage
+target moves when net income changes, a fixed amount does not. The table also shows, per
+category and group, the monthly average over a period you pick (from and to month) and
+the actual spend in a month you pick. A total row sums the targets, and an unallocated
+line shows what is left for savings. Income and transfer groups are not shown.
+
 **Balance Sheet tab.** A 12-month grid of the lines in `balance_sheet.json`, with
 subtotals at every level, total assets, total liabilities, net assets and the change from
 the previous month. Click a cell to enter a balance, Enter saves, Escape cancels, empty
@@ -293,6 +303,9 @@ spending negative, income positive.
 | PUT   | `/api/budgets/{category}` | body `{"monthly_pence": 95000}`; Bills categories only; null clears |
 | GET, POST | `/api/notes` | list notes (newest first) / create one with `{"title", "body"}` |
 | GET, PUT, DELETE | `/api/notes/{id}` | read / change `title` and-or `body` / delete |
+| GET   | `/api/budget?start=2026-01&end=2026-06&month=2026-06` | targets vs averages over the period and spend in the month |
+| PUT   | `/api/budget/net_income` | body `{"net_income_pence": 250000}` |
+| PUT   | `/api/budget/targets/{category}` | body `{"percent": 12.5}` or `{"amount_pence": 95000}`; expense categories only; `{}` clears |
 
 ### Development mode
 
@@ -334,7 +347,9 @@ as `YYYY-MM`, `as_of` date, `value_pence`, optional `quantity` and `memo_amount`
 Liabilities are stored positive. A missing row is a blank cell, not zero.
 
 **`budgets`** holds the expected monthly amount per Bills category. **`notes`** holds the
-dashboard notes with a title, body and timestamps.
+dashboard notes with a title, body and timestamps. **`targets`** holds each category's
+target, as a share of net income or a fixed amount, and **`settings`** holds single values
+such as net income.
 
 ---
 
