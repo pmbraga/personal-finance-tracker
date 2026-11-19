@@ -69,6 +69,61 @@ def _now():
 
 
 # ---------------------------------------------------------------------------
+# P&L: every category's 12 months for one year (the P&L tab and the Excel export)
+# ---------------------------------------------------------------------------
+def pnl(con, groups, categories, year):
+    """{"year", "sections": [...], "totals": {...}}; every line is {"months": [12 x pence], "total"}.
+
+    A section per group (transfers left out) with its categories. Totals: income, fixed,
+    discretionary, expenses, uncategorised, unrecognised (a category not in categories.json),
+    transfers, and net (income + expenses + uncategorised + unrecognised).
+    """
+    transfers_group = transfer_group(categories)
+    by_category = defaultdict(lambda: [0] * 12)
+    uncategorised, unrecognised = [0] * 12, [0] * 12
+    for month, category, total in con.execute(
+            "SELECT substr(date, 6, 2), category, SUM(amount_pence) FROM transactions "
+            "WHERE substr(date, 1, 4) = ? GROUP BY 1, 2", (str(year),)):
+        i = int(month) - 1
+        if category is None:
+            uncategorised[i] += total
+        elif category in categories:
+            by_category[category][i] += total
+        else:
+            unrecognised[i] += total
+
+    def add(arrays):                      # element-wise sum of several 12-month lists
+        return [sum(v) for v in zip(*arrays)] if arrays else [0] * 12
+
+    def line(months):
+        return {"months": months, "total": sum(months)}
+
+    sections = []
+    for group, names in groups.items():
+        if group == transfers_group:
+            continue
+        sections.append({
+            "group": group, "kind": "income" if group == INCOME_GROUP else "expense",
+            "fixed": group in FIXED_GROUPS,
+            "rows": [{"category": n, **line(by_category[n])} for n in names],
+            "total": line(add([by_category[n] for n in names]))})
+
+    def total_of(pick):
+        return line(add([s["total"]["months"] for s in sections if pick(s)]))
+
+    fixed = total_of(lambda s: s["kind"] == "expense" and s["fixed"])
+    discretionary = total_of(lambda s: s["kind"] == "expense" and not s["fixed"])
+    income = total_of(lambda s: s["kind"] == "income")
+    expenses = line(add([fixed["months"], discretionary["months"]]))
+    transfers = line(add([by_category[n] for n in groups.get(transfers_group, [])]))
+    return {"year": year, "sections": sections,
+            "totals": {"income": income, "fixed": fixed, "discretionary": discretionary,
+                       "expenses": expenses, "uncategorised": line(uncategorised),
+                       "unrecognised": line(unrecognised), "transfers": transfers,
+                       "net": line(add([income["months"], expenses["months"], uncategorised, unrecognised]))}}
+
+
+# ---------------------------------------------------------------------------
 # Spending
 # ---------------------------------------------------------------------------
 def default_through(year, today=None):

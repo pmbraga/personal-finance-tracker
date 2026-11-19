@@ -24,6 +24,7 @@ No cloud, no accounts, no API keys. Your data never leaves your machine.
   account, net assets from the latest balance sheet, and dated notes.
 - **Fast labelling.** Edit categories inline, and apply a label to every uncategorised
   transaction from the same merchant in one click.
+- **Excel export.** The P&L and Balance Sheet for any year as one workbook, one sheet each.
 - **Plain SQLite.** Query it with anything you like.
 
 ---
@@ -299,6 +300,15 @@ business day of its month. Share counts and memo-currency amounts have their own
 **Re-run rules** re-applies transfer detection, rules and the bank map without touching
 your manual labels. Use it after editing `rules.json`.
 
+**Export to Excel** downloads `finance-<year>.xlsx` with a "P&L" sheet and a "Balance
+Sheet" sheet laid out like the two tabs, for the year shown on the Balance Sheet tab when
+that is open and the P&L year otherwise. The same export from the command line:
+
+```bash
+python backend/export.py                     # latest year -> data/exports/finance-<year>.xlsx
+python backend/export.py --year 2025 --out ~/Desktop/finance-2025.xlsx
+```
+
 ### API
 
 The page is driven by a small JSON API you can call directly. Money is in whole pence,
@@ -317,6 +327,7 @@ spending negative, income positive.
 | PUT   | `/api/budgets/{category}` | body `{"monthly_pence": 95000}`; Bills categories only; null clears |
 | GET, POST | `/api/notes` | list notes (newest first) / create one with `{"title", "body"}` |
 | GET, PUT, DELETE | `/api/notes/{id}` | read / change `title` and-or `body` / delete |
+| GET   | `/api/export.xlsx?year=2026` | the P&L and Balance Sheet as an Excel workbook (download) |
 | GET   | `/api/budget?start=2026-01&end=2026-06&month=2026-06` | targets vs averages over the period and spend in the month |
 | PUT   | `/api/budget/net_income` | body `{"net_income_pence": 250000}` |
 | PUT   | `/api/budget/targets/{category}` | body `{"percent": 12.5}` or `{"amount_pence": 95000}`; expense categories only; `{}` clears |
@@ -376,6 +387,7 @@ backend/
   balance_sheet.py                balance sheet layout, storage and totals
   metrics.py                      dashboard numbers, budgets and notes
   analysis.py                     Analysis tab numbers (DataFrames, read-only)
+  export.py                       Excel export of the P&L and Balance Sheet
   import_lablels.py               spreadsheet label importer
   server.py                       FastAPI app
   tests/                          API tests on a synthetic database

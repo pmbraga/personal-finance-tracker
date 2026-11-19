@@ -26,6 +26,7 @@ WHAT THE API OFFERS (the screen uses these; you can also open them in a browser)
     GET   /api/budget?start=&end=&month=   target share of net income per category vs actual spend
     PUT   /api/budget/net_income     monthly net income the targets are a share of
     PUT   /api/budget/targets/{category}   target percent OR amount for one expense category (both null clears)
+    GET   /api/export.xlsx?year=     the P&L and Balance Sheet as an Excel workbook (download)
 
 All money is sent as whole pence. Spending is negative, income is positive.
 """
@@ -38,7 +39,6 @@ import sqlite3
 import subprocess
 import sys
 import time
-from collections import defaultdict
 from datetime import date
 from contextlib import contextmanager
 from pathlib import Path
@@ -46,17 +46,17 @@ from typing import Optional
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel
 
 import balance_sheet
 import categorise
+import export
 import metrics
-from metrics import FIXED_GROUPS, INCOME_GROUP
+from io import BytesIO
 from balance_sheet import SHEET_FILE
 from categorise import (BANK_MAP_FILE, CATEGORIES_FILE, DB_FILE, PROJECT_ROOT, RULES_FILE,
-                        clean_merchant, ensure_schema, find_category, load_categories, set_manual,
-                        transfer_group)
+                        clean_merchant, ensure_schema, find_category, load_categories, set_manual)
 
 UI_FILE = PROJECT_ROOT / "frontend" / "index.html"
 ANALYSIS_APP = PROJECT_ROOT / "frontend" / "analysis_app.py"
@@ -180,57 +180,11 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
     @app.get("/api/pnl")
     def pnl(year: Optional[int] = None):
         known = load_categories(categories_file)
-        transfers_group = transfer_group(known)      # e.g. "Internal Transfer": shown as a memo, not spending
         with db() as con:
             years = [int(r[0]) for r in con.execute(
                 "SELECT DISTINCT substr(date, 1, 4) FROM transactions ORDER BY 1 DESC")]
-            year = year or (years[0] if years else 2026)
-            rows = con.execute("SELECT substr(date, 6, 2), category, SUM(amount_pence) FROM transactions "
-                               "WHERE substr(date, 1, 4) = ? GROUP BY 1, 2", (str(year),)).fetchall()
-            cov = coverage(con)
-
-        by_category = defaultdict(lambda: [0] * 12)
-        uncategorised, unrecognised = [0] * 12, [0] * 12
-        for month, category, total in rows:
-            i = int(month) - 1
-            if category is None:
-                uncategorised[i] += total
-            elif category in known:
-                by_category[category][i] += total
-            else:
-                unrecognised[i] += total      # a category that is not in categories.json
-
-        def add(arrays):                      # element-wise sum of several 12-month lists
-            return [sum(v) for v in zip(*arrays)] if arrays else [0] * 12
-
-        def line(months):
-            return {"months": months, "total": sum(months)}
-
-        sections = []
-        for group, names in groups().items():
-            if group == transfers_group:
-                continue
-            sections.append({
-                "group": group, "kind": "income" if group == INCOME_GROUP else "expense",
-                "fixed": group in FIXED_GROUPS,
-                "rows": [{"category": n, **line(by_category[n])} for n in names],
-                "total": line(add([by_category[n] for n in names]))})
-
-        def total_of(pick):
-            return line(add([s["total"]["months"] for s in sections if pick(s)]))
-
-        fixed = total_of(lambda s: s["kind"] == "expense" and s["fixed"])
-        discretionary = total_of(lambda s: s["kind"] == "expense" and not s["fixed"])
-        income = total_of(lambda s: s["kind"] == "income")
-        expenses = line(add([fixed["months"], discretionary["months"]]))
-        transfers = line(add([by_category[n] for n in groups().get(transfers_group, [])]))
-        return {
-            "year": year, "years": years, "sections": sections, "coverage": cov,
-            "totals": {"income": income, "fixed": fixed, "discretionary": discretionary,
-                       "expenses": expenses, "uncategorised": line(uncategorised),
-                       "unrecognised": line(unrecognised), "transfers": transfers,
-                       "net": line(add([income["months"], expenses["months"], uncategorised, unrecognised]))},
-        }
+            year = year or (years[0] if years else date.today().year)
+            return {**metrics.pnl(con, groups(), known, year), "years": years, "coverage": coverage(con)}
 
     @app.get("/api/transactions")
     def transactions(search: str = "", account: str = "", month: str = "", category: str = "",
@@ -313,6 +267,15 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
                 latest = con.execute("SELECT MAX(substr(month, 1, 4)) FROM balances").fetchone()[0]
                 year = int(latest) if latest else date.today().year
             return balance_sheet.build_sheet(con, layout, year)
+
+    @app.get("/api/export.xlsx")
+    def export_excel(year: Optional[int] = None):
+        layout, known = sheet_layout(), load_categories(categories_file)
+        with db() as con:
+            year = year or latest_year(con)
+            data = export.export_xlsx(con, groups(), known, layout, year, BytesIO()).getvalue()
+        return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="finance-{year}.xlsx"'})
 
     @app.put("/api/balances/{item}/{month}")
     def put_balance(item: str, month: str, body: BalanceUpdate):

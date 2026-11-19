@@ -131,7 +131,16 @@ and dark themes (a plain `[theme]` section would force light) and watches `backe
 edits to `analysis.py` reload the page. Current content: monthly spending by group with
 income, and a category trend with a rolling average that looks back before the period.
 
-### 7. Serve: `backend/server.py` + `frontend/index.html`
+### 7. Excel export: `backend/export.py`
+
+`build_workbook()` makes a workbook with a "P&L" sheet (from `metrics.pnl()`, the same
+function the P&L tab uses) and a "Balance Sheet" sheet (from `balance_sheet.build_sheet()`),
+styled like the tabs: bold group and total rows, indented categories, money as
+`#,##0.00;(#,##0.00);"–"`, blanks left empty. Values, not formulas. `export_xlsx()` writes to
+a path or a buffer; the API streams it from `/api/export.xlsx`, the CLI writes to
+`data/exports/` (git-ignored).
+
+### 8. Serve: `backend/server.py` + `frontend/index.html`
 
 A FastAPI app serving a single-page UI. See [The web app and API](#the-web-app-and-api).
 
@@ -148,6 +157,7 @@ personal-finance-tracker/
 │   ├── balance_sheet.py         balance sheet layout, storage and totals
 │   ├── metrics.py               dashboard numbers, budgets and notes
 │   ├── analysis.py              Analysis tab numbers (DataFrames, read-only connection)
+│   ├── export.py                Excel export: P&L and Balance Sheet sheets
 │   ├── import_lablels.py        spreadsheet label importer (filename typo is known)
 │   ├── server.py                FastAPI app + API
 │   └── tests/
@@ -155,7 +165,8 @@ personal-finance-tracker/
 │       ├── test_server.py       API tests on a synthetic database
 │       ├── test_balance_sheet.py
 │       ├── test_metrics.py
-│       └── test_analysis.py     includes a headless Streamlit smoke test
+│       ├── test_analysis.py     includes a headless Streamlit smoke test
+│       └── test_export.py
 ├── config.example/              committed starter config (generic, no personal data)
 ├── config/                      git-ignored, your copy of the above
 │   ├── data_schema.json         per-account CSV column mapping, sign convention, date format
@@ -279,6 +290,7 @@ The header shows uncategorised coverage and a "Re-run rules" button.
 | PUT    | `/api/budgets/{category}` | `{"monthly_pence"}`, Bills only, null clears |
 | GET/POST | `/api/notes` | list / create |
 | GET/PUT/DELETE | `/api/notes/{id}` | read / change / delete |
+| GET    | `/api/export.xlsx?year=` | P&L and Balance Sheet workbook (download) |
 | GET    | `/api/budget?start=&end=&month=` | targets, averages over the period, spend in the month |
 | PUT    | `/api/budget/net_income` | `{"net_income_pence"}` |
 | PUT    | `/api/budget/targets/{category}` | `{"percent"}` or `{"amount_pence"}`, expense categories only, `{}` clears |
@@ -399,6 +411,9 @@ Rough order, each building on the one before.
 
 Found while reviewing the code. None are fixed yet.
 
+- **P&L net line.** The P&L tab labels the bottom line "Net cash flow (income + expenses)"
+  and says uncategorised spend is not in the totals, but `metrics.pnl()` includes
+  uncategorised and unrecognised spend in `net`. The label or the sum needs to change.
 - **Analysis port.** The Analysis iframe points at port 8501 on the same host. Behind
   `tailscale serve`, that port needs its own serve line too.
 - **Bank holidays.** Balance snapshots are dated the first weekday of the month; UK bank

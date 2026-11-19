@@ -545,6 +545,8 @@
     </nav>
     <div class="status">
       <span id="cov"></span>
+      <button id="exportXlsx" title="Download the P&L and Balance Sheet for the selected year as an Excel file">Export to
+        Excel</button>
       <button id="rerun" title="Re-apply rules.json and transfer detection. Your manual labels are kept.">Re-run
         rules</button>
     </div>
@@ -1103,6 +1105,8 @@
     }
     document.querySelectorAll('.tab').forEach(b => b.onclick = () => showTab(b.dataset.tab));
     $('#year').onchange = () => { year = +$('#year').value; loadPnl(); };
+    // the year shown on the Balance Sheet tab when that is open, otherwise the P&L year
+    $('#exportXlsx').onclick = () => { location.href = '/api/export.xlsx?year=' + (tab === 'bs' && bsYear ? bsYear : year); };
     $('#rerun').onclick = async () => {
       try {
         const r = await api('/api/recategorise', { method: 'POST' });
