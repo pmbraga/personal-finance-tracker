@@ -545,7 +545,8 @@
     </nav>
     <div class="status">
       <span id="cov"></span>
-      <button id="exportXlsx" title="Download the P&L and Balance Sheet for the selected year as an Excel file">Export to
+      <button id="exportXlsx" title="Download the P&L and Balance Sheet for the selected year as an Excel file">Export
+        to
         Excel</button>
       <button id="rerun" title="Re-apply rules.json and transfer detection. Your manual labels are kept.">Re-run
         rules</button>
@@ -594,11 +595,13 @@
     </section>
     <section id="budget" hidden>
       <div class="bar">
-        <label>Monthly net income £ <input id="netIncome" type="text" inputmode="decimal" size="10" placeholder="0.00"></label>
+        <label>Monthly net income £ <input id="netIncome" type="text" inputmode="decimal" size="10"
+            placeholder="0.00"></label>
         <label>Average from <input id="bStart" type="month" required></label>
         <label>to <input id="bEnd" type="month" required></label>
         <label>Month <input id="bMonth" type="month" required></label>
-        <span style="color:var(--muted)">Click a target to edit, as a % of net income or a £ amount; the other is worked out
+        <span style="color:var(--muted)">Click a target to edit, as a % of net income or a £ amount; the other is worked
+          out
           for you.</span>
       </div>
       <div class="wrap">
@@ -610,7 +613,8 @@
            Change the page in Python; nothing here needs editing. -->
       <iframe id="analysisFrame" title="Analysis"></iframe>
       <p class="note">If this area stays blank, the Analysis page isn't running: start the app with
-        <code>python backend/server.py</code>, which starts it too.</p>
+        <code>python backend/server.py</code>, which starts it too.
+      </p>
     </section>
     <section id="tx" hidden>
       <div class="bar">
@@ -845,7 +849,8 @@
         try {
           const month = `${bsData.year}-${String(i + 1).padStart(2, '0')}`;
           renderBs(await api(`/api/balances/${encodeURIComponent(item)}/${month}`, {
-            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+          }));
           toast('Saved');
         } catch (e) { alert(e.message); renderBs(bsData); }
       };
@@ -953,8 +958,10 @@
       inlineEdit(td, row.expected == null ? '' : (row.expected / 100).toFixed(2), async raw => {
         const n = raw === '' ? null : Number(raw);
         if (raw !== '' && !Number.isFinite(n)) throw new Error(`"${raw}" is not a number`);
-        await api('/api/budgets/' + encodeURIComponent(cat), { method: 'PUT', headers: JSON_H,
-          body: JSON.stringify({ monthly_pence: n == null ? null : Math.round(Math.abs(n) * 100) }) });
+        await api('/api/budgets/' + encodeURIComponent(cat), {
+          method: 'PUT', headers: JSON_H,
+          body: JSON.stringify({ monthly_pence: n == null ? null : Math.round(Math.abs(n) * 100) })
+        });
         await loadDash(); toast('Saved');
       }, () => renderDash(dashData));
     });
