@@ -27,6 +27,7 @@ import analysis  # noqa: E402
 
 DB_FILE = Path(os.environ.get("FINANCE_DB", ROOT / "data" / "database" / "transaction_db.db"))
 CONFIG_DIR = Path(os.environ.get("FINANCE_CONFIG", ROOT / "config"))
+BS_CONFIG = Path(os.environ.get("FINANCE_CONFIG", ROOT / "config" / "balance_sheet.json"))
 
 # Order the groups as on the Dashboard, so each group keeps the same colour everywhere.
 GROUP_ORDER = ["Bills", "Entertainment", "Shopping", "Transport", "Food", "Other", "Services"]
@@ -43,6 +44,8 @@ PALETTE = {
 # ---------------------------------------------------------------------------
 # Page setup
 # ---------------------------------------------------------------------------
+st.title("Profit & Loss Analysis")
+
 st.set_page_config(page_title="Analysis", layout="wide")
 st.markdown("<style>.block-container {padding: 1.2rem 1.5rem 1rem}</style>", unsafe_allow_html=True)
 
@@ -165,3 +168,43 @@ st.plotly_chart(style(fig, 340), use_container_width=True, config={"displayModeB
 
 with st.expander("Show the numbers"):
     st.dataframe(trend.assign(month=trend.month.map(label)), hide_index=True, use_container_width=True)
+
+st.title("Balance Sheet & Investments Analysis")
+
+# ---------------------------------------------------------------------------
+# Controls: the period applies to everything on the page
+# ---------------------------------------------------------------------------
+"""
+c5, c6, c7 = st.columns(3)
+c5.metric("Current portfolio value", f"£{spend.amount.sum():,.2f}")
+c6.metric("Amount invested to date", f"£{spend.amount.sum() / n_months:,.2f}")
+c7.metric("Average Amount invested per month", f"£{income.amount.sum() / n_months:,.2f}")
+"""
+
+
+# ---------------------------------------------------------------------------
+# 1. Treemap of total current investment portfolio
+# ---------------------------------------------------------------------------
+st.subheader("Investment health")
+
+# ---------------------------------------------------------------------------
+# 2. Investment and portfolio evolution over time
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# 3. Advanced metrics
+# ---------------------------------------------------------------------------
+st.subheader("Advanced metrics")
+
+# ---------------------------------------------------------------------------
+# 4. External data: price evolution of current held assets
+# ---------------------------------------------------------------------------
+st.subheader("External data")
+
+ticks = analysis.portfolio_instruments(BS_CONFIG)
+historical_data = analysis.fetch_historical_data(ticks)
+
+for inst in ticks:
+    candlestick_chart = go.Figure(data=[go.Candlestick(x=historical_data[inst].index, open=historical_data[inst]['Open'], high=historical_data[inst]['High'], low=historical_data[inst]['Low'], close=historical_data[inst]['Close'])])
+    candlestick_chart.update_layout(title=f"{inst} Candlestick Chart", xaxis_rangeslider_visible=False)
+    st.plotly_chart(candlestick_chart, use_container_width=True)

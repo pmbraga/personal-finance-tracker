@@ -9,6 +9,8 @@ Unlike the rest of the backend, amounts here are in POUNDS (floats), because the
 straight into charts. Spending is shown as a positive amount, like a bar height.
 """
 import sqlite3
+import json
+import yfinance as yf
 from collections import defaultdict
 
 import pandas as pd
@@ -80,3 +82,32 @@ def category_trend(con, groups, category, start, end, window=3):
     df = pd.DataFrame({"month": months, "amount": [sign * by_month.get(m, 0) / 100 for m in months]})
     df["rolling"] = df["amount"].rolling(window, min_periods=window).mean()
     return df[df.month >= start].reset_index(drop=True)
+
+def portfolio_instruments(config_file):
+
+    with open(config_file) as f:
+        data = json.load(f) 
+
+    keys = [item['name'] for item in data["assets"]["Current assets"]["Trading"]]
+    new_dict = dict(zip(keys, data["assets"]["Current assets"]["Trading"]))
+
+    ticks = []
+
+    for i in new_dict["Stocks & Shares ISA"]["items"]:
+        ticks.append(i["ticker"])
+
+    return ticks
+
+def fetch_historical_data(tickers):
+    data = {}
+    for ticker in tickers:
+        stock_data = yf.download(ticker, period="5y")
+        stock_data['Ticker'] = ticker
+        stock_data.dropna(inplace=True) # drop missing data
+        data[ticker] = stock_data.droplevel(1, axis=1)
+    return data
+
+def balance_sheet(con, start, end):
+    """
+    One row per month per investment instrument (e.g. ETF)
+    """
