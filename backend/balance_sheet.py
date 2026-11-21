@@ -6,7 +6,8 @@ entered month by month in the app and kept in the `balances` table of the transa
 database. A snapshot is keyed by month (YYYY-MM) and stamped with the first business day
 of that month as its "as of" date.
 
-Money is whole pence. Liabilities are stored as positive numbers and subtracted.
+Money is whole pence. Liabilities are entered and shown as positive numbers but stored
+negative, so the sign in the table says which side a value is on and a plain SUM is net assets.
 A month with no entry is blank (None), never zero.
 """
 import json
@@ -26,7 +27,7 @@ CREATE TABLE IF NOT EXISTS balances (
     item        TEXT NOT NULL,      -- line item name from balance_sheet.json
     month       TEXT NOT NULL,      -- YYYY-MM, one snapshot per month
     as_of       TEXT NOT NULL,      -- YYYY-MM-DD, first business day of that month
-    value_pence INTEGER NOT NULL,   -- liabilities positive; subtracted in the totals
+    value_pence INTEGER NOT NULL,   -- assets positive, liabilities negative
     quantity    REAL,               -- e.g. number of shares (display only)
     memo_amount REAL,               -- amount in the item's memo_currency (display only)
     PRIMARY KEY (item, month)
@@ -91,8 +92,24 @@ def load_sheet(path=SHEET_FILE):
 # ---------------------------------------------------------------------------
 # Storage
 # ---------------------------------------------------------------------------
-def ensure_table(con):
+def ensure_table(con, sheet_file=SHEET_FILE):
+    """Create the balances table, and upgrade one from before liabilities were stored negative."""
+    old = con.execute("SELECT sql FROM sqlite_master WHERE name = 'balances'").fetchone()
+    if old and "liabilities positive" in old[0]:
+        liabilities = [n for n, leaf in load_sheet(sheet_file)["leaves"].items() if leaf["side"] == "liabilities"]
+        con.execute("ALTER TABLE balances RENAME TO balances_old")
+        con.executescript(TABLE)
+        con.execute("INSERT INTO balances SELECT * FROM balances_old")
+        con.executemany("UPDATE balances SET value_pence = -value_pence WHERE item = ?",
+                        [(n,) for n in liabilities])
+        con.execute("DROP TABLE balances_old")
+        con.commit()
     con.executescript(TABLE)
+
+
+def _stored(sheet, item, value_pence):
+    """Liabilities flip sign between the screen (positive) and the table (negative)."""
+    return -value_pence if sheet["leaves"][item]["side"] == "liabilities" else value_pence
 
 
 def first_business_day(year, month):
@@ -104,7 +121,8 @@ def first_business_day(year, month):
 
 
 def set_balance(con, sheet, item, month, value_pence, quantity=None, memo_amount=None):
-    """Save one snapshot, replacing any earlier value for the same item and month."""
+    """Save one snapshot, replacing any earlier value for the same item and month.
+    value_pence is as shown on screen: liabilities positive (stored negative)."""
     if item not in sheet["leaves"]:
         raise ValueError(f"'{item}' is not a line item in balance_sheet.json")
     if not MONTH_RE.match(month):
@@ -112,7 +130,7 @@ def set_balance(con, sheet, item, month, value_pence, quantity=None, memo_amount
     as_of = first_business_day(int(month[:4]), int(month[5:])).isoformat()
     with con:
         con.execute("INSERT OR REPLACE INTO balances VALUES (?, ?, ?, ?, ?, ?)",
-                    (item, month, as_of, int(value_pence), quantity, memo_amount))
+                    (item, month, as_of, _stored(sheet, item, int(value_pence)), quantity, memo_amount))
 
 
 def delete_balance(con, item, month):
@@ -134,7 +152,8 @@ def _add(lines):
 
 
 def build_sheet(con, sheet, year):
-    """Everything the Balance Sheet screen needs for one year (pence, blanks as None)."""
+    """Everything the Balance Sheet screen needs for one year (pence, blanks as None).
+    Liabilities come back positive, as shown on screen; net assets subtract them."""
     months = [f"{year}-{m:02d}" for m in range(1, 13)]
     last_december = f"{year - 1}-12"
     entries = {(i, m): (v, q, memo) for i, m, v, q, memo in con.execute(
@@ -143,7 +162,7 @@ def build_sheet(con, sheet, year):
 
     def leaf(item):
         cells = [entries.get((item["name"], m)) for m in months]
-        row = {"item": item["name"], "months": [c[0] if c else None for c in cells]}
+        row = {"item": item["name"], "months": [_stored(sheet, item["name"], c[0]) if c else None for c in cells]}
         if "unit" in item:
             row["unit"], row["quantity"] = item["unit"], [c[1] if c else None for c in cells]
         if "memo_currency" in item:
@@ -168,12 +187,11 @@ def build_sheet(con, sheet, year):
                              "months": _add([s["months"] for s in subs])})
         sides[side] = {"sections": sections, "months": _add([s["months"] for s in sections])}
 
-    def net_for(month):            # assets minus liabilities, ignoring items no longer in the layout
+    def net_for(month):            # stored values are signed; items no longer in the layout are ignored
         total = None
         for (item, m), (value, _, _) in entries.items():
             if m == month and item in sheet["leaves"]:
-                sign = 1 if sheet["leaves"][item]["side"] == "assets" else -1
-                total = (total or 0) + sign * value
+                total = (total or 0) + value
         return total
 
     net = [net_for(m) for m in months]

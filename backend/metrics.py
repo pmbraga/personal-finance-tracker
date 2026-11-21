@@ -234,9 +234,8 @@ def latest_savings(con, sheet):
         leaf = sheet["leaves"].get(item)
         if leaf is None:                       # no longer in the layout
             continue
-        signed = value if leaf["side"] == "assets" else -value
-        net += signed
-        savings += signed if leaf["savings"] else 0
+        net += value                           # liabilities are stored negative
+        savings += value if leaf["savings"] else 0
     return {"month": month, "savings": savings, "net": net}
 
 

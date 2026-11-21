@@ -125,7 +125,7 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
         try:
             try:
                 ensure_schema(con)
-                balance_sheet.ensure_table(con)
+                balance_sheet.ensure_table(con, sheet_file)
                 metrics.ensure_tables(con)
                 con.commit()
             except RuntimeError as e:
