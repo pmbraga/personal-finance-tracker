@@ -30,6 +30,12 @@ def data_months(con):
         "SELECT MIN(substr(date, 1, 7)), MAX(substr(date, 1, 7)) FROM transactions").fetchone()
     return month_range(first, last) if first else []
 
+def bs_months(con):
+    """Every month from the first to the last balance sheet, as 'YYYY-MM' strings."""
+    first, last = con.execute(
+        "SELECT MIN(substr(date, 1, 7)), MAX(substr(date, 1, 7)) FROM balabces").fetchone()
+    return month_range(first, last) if first else []
+
 
 def monthly_by_group(con, groups, start, end):
     """One row per month per group: month, group, kind ('income' or 'expense'), amount.
@@ -84,7 +90,6 @@ def category_trend(con, groups, category, start, end, window=3):
     return df[df.month >= start].reset_index(drop=True)
 
 def portfolio_instruments(config_file):
-
     with open(config_file) as f:
         data = json.load(f) 
 
@@ -95,7 +100,6 @@ def portfolio_instruments(config_file):
 
     for i in new_dict["Stocks & Shares ISA"]["items"]:
         ticks.append(i["ticker"])
-
     return ticks
 
 def fetch_historical_data(tickers):
@@ -107,7 +111,18 @@ def fetch_historical_data(tickers):
         data[ticker] = stock_data.droplevel(1, axis=1)
     return data
 
-def balance_sheet(con, start, end):
-    """
-    One row per month per investment instrument (e.g. ETF)
-    """
+def monthly_balance(con):
+    return pd.read_sql_query("SELECT month, sum(value_pence/100.0) as total_value FROM balances GROUP BY month",
+                             con).set_index("month")
+
+def asset_balance(con):
+    return pd.read_sql_query("SELECT month, sum(value_pence/100.0) as total_value FROM balances WHERE value_pence > 0 GROUP BY month",
+                             con).set_index("month")
+
+def liabilities_balance(con):
+    return pd.read_sql_query("SELECT month, sum(value_pence/100.0) as total_value FROM balances WHERE value_pence < 0 GROUP BY month",
+                             con).set_index("month")
+
+def net_savings_contributions(con):
+    return pd.read_sql_query("SELECT substr(date, 1, 7) as month, sum(amount_pence)/100.0 as net_contribution FROM transactions WHERE description IN ('Withdrawal', 'Deposit') GROUP BY month", 
+                             con).set_index("month")

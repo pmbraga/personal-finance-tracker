@@ -79,6 +79,22 @@ def load_trend(category, start, end, window):
     with closing(analysis.connect(DB_FILE)) as con:
         return analysis.category_trend(con, groups, category, start, end, window)
 
+@st.cache_data(ttl=15)
+def load_balances():
+    with closing(analysis.connect(DB_FILE)) as con:
+        return analysis.monthly_balance(con)
+
+@st.cache_data(ttl=15)
+def load_net_savings():
+    with closing(analysis.connect(DB_FILE)) as con:
+        return analysis.net_savings_contributions(con)
+
+@st.cache_data(ttl=15)
+def load_assets_liabilitites():
+    with closing(analysis.connect(DB_FILE)) as con:
+        assets = analysis.asset_balance(con)
+        liabilities = analysis.liabilities_balance(con)
+        return assets, liabilities
 
 def label(ym):  # "2026-03" -> "Mar 2026"
     return f"{['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][int(ym[5:]) - 1]} {ym[:4]}"
@@ -172,15 +188,21 @@ with st.expander("Show the numbers"):
 st.title("Balance Sheet & Investments Analysis")
 
 # ---------------------------------------------------------------------------
-# Controls: the period applies to everything on the page
+# Metrics
 # ---------------------------------------------------------------------------
-"""
-c5, c6, c7 = st.columns(3)
-c5.metric("Current portfolio value", f"£{spend.amount.sum():,.2f}")
-c6.metric("Amount invested to date", f"£{spend.amount.sum() / n_months:,.2f}")
-c7.metric("Average Amount invested per month", f"£{income.amount.sum() / n_months:,.2f}")
-"""
 
+portfolio_value = load_balances()
+assets, liabilities = load_assets_liabilitites()
+net_contributions = load_net_savings()
+date_selector = st.selectbox("Choose a date", options=list(portfolio_value.index))
+
+c5, c6, c7, c8, c9, c10 = st.columns(6)
+c5.metric("Net portfolio value", f"£{portfolio_value.loc[date_selector, "total_value"]:,.2f}")
+c6.metric("Assets", f"£{assets['total_value'].get(date_selector, 0):,.2f}")
+c7.metric("Liabilitites", f"£{abs(liabilities['total_value'].get(date_selector, 0)):,.2f}")
+c8.metric("YTD Growth", f"£00000:,.2f")
+c9.metric("Monthly Net contributions", f"£{net_contributions['net_contribution'].get(date_selector, 0):,.2f}")
+c10.metric("YTD Net contributions", f"£{net_contributions["net_contribution"].cumsum().get(date_selector, 0):,.2f}")
 
 # ---------------------------------------------------------------------------
 # 1. Treemap of total current investment portfolio
