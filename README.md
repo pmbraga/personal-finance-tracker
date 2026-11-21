@@ -43,7 +43,12 @@ python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r reqs.txt
 cp -r config.example config       # then edit for your own accounts (see below)
+cp -r data.example data           # folders for statements and the database, with an example statement
 ```
+
+`data.example/statements/` has a made-up Barclays statement (Jan to Mar 2026) that works with
+the example config, so you can try the app before adding your own. Delete
+`data/statements/barclays-example-2026.csv` when you switch to real statements.
 
 ## Quick start
 
@@ -51,17 +56,20 @@ cp -r config.example config       # then edit for your own accounts (see below)
 # 1. Describe your accounts (see "Configuring your banks" below)
 #    config/data_schema.json
 
-# 2. Put your CSV exports in data/statements/
+# 2. Copy the data folder (once; skip if you did it during installation)
+cp -r data.example data
+
+# 3. Put your CSV exports in data/statements/
 #    Each filename must start with an account name from data_schema.json,
 #    e.g. barclays_2026-10.csv, amex-jan.csv, starling.csv
 
-# 3. Build the database
+# 4. Build the database
 python backend/data_management/db_builder.py
 
-# 4. Categorise transactions and print a coverage report
+# 5. Categorise transactions and print a coverage report
 python backend/categorise.py
 
-# 5. Start the app
+# 6. Start the app
 python backend/server.py
 ```
 
@@ -69,7 +77,7 @@ Open <http://127.0.0.1:8000>. The **Transactions** tab lets you label anything t
 still uncategorised. The **P&L** tab shows the monthly picture. The **Balance Sheet** tab
 is where you enter each month's balances. The **Dashboard** sums it up.
 
-Whenever you download new statements, repeat steps 2 to 4, or just step 2 and 3 followed
+Whenever you download new statements, repeat steps 3 to 5, or just steps 3 and 4 followed
 by the **Re-run rules** button in the app.
 
 ---
@@ -369,7 +377,7 @@ importer is a no-op for files it has already seen, even if they were renamed.
 
 **`balances`** holds the balance sheet: one row per line item per month (`item`, `month`
 as `YYYY-MM`, `as_of` date, `value_pence`, optional `quantity` and `memo_amount`).
-Liabilities are stored positive. A missing row is a blank cell, not zero.
+Liabilities are stored negative, so `SUM(value_pence)` for a month is net assets; the app shows them positive. A missing row is a blank cell, not zero.
 
 **`budgets`** holds the expected monthly amount per Bills category. **`notes`** holds the
 dashboard notes with a title, body and timestamps. **`targets`** holds each category's
@@ -396,7 +404,8 @@ config/                           your copy of the above (git-ignored)
 frontend/index.html               the UI, no build step
 frontend/analysis_app.py          the Analysis tab (Streamlit)
 .streamlit/config.toml            Streamlit settings: light/dark themes, reload on save
-data/                             your statements and database (git-ignored)
+data.example/                     folder layout and an example statement
+data/                             your copy: statements and database (git-ignored)
 ```
 
 ## Running the tests

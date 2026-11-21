@@ -10,6 +10,7 @@ httpx>=0.27
 
 # Analysis tab
 streamlit>=1.40
+streamlit_echarts>=0.7.0
 plotly>=5.24
 yfinance>=1.8.0
 

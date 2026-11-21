@@ -209,7 +209,7 @@ personal-finance-tracker/
 `ingested_files`: `file_hash`, `filename`, `account`, `ingested_at`, `rows_read`, `rows_added`.
 
 `balances`: `item`, `month` (YYYY-MM), `as_of`, `value_pence`, `quantity`, `memo_amount`.
-Primary key is item + month. Liabilities positive. No row means blank.
+Primary key is item + month. Liabilities are stored negative (shown positive). No row means blank.
 
 `budgets`: `category` (PK), `monthly_pence`. Bills categories only.
 
