@@ -75,6 +75,29 @@ def test_set_replace_and_delete(tmp_path, con):
     assert con.execute("SELECT COUNT(*) FROM balances").fetchone()[0] == 0
 
 
+def test_liabilities_are_stored_negative(tmp_path, con):
+    s = sheet_for(tmp_path)
+    set_balance(con, s, "Bank A", "2026-03", 1000)
+    set_balance(con, s, "Loan", "2026-03", 400)                  # entered positive, as on screen
+    assert dict(con.execute("SELECT item, value_pence FROM balances")) == {"Bank A": 1000, "Loan": -400}
+    d = build_sheet(con, s, 2026)
+    assert d["liabilities"]["months"][2] == 400 and d["net"][2] == 600
+
+
+def test_old_table_is_upgraded_once(tmp_path):
+    path = tmp_path / "balance_sheet.json"
+    path.write_text(json.dumps(LAYOUT))
+    con = sqlite3.connect(":memory:")
+    con.executescript("""CREATE TABLE balances (item TEXT NOT NULL, month TEXT NOT NULL, as_of TEXT NOT NULL,
+        value_pence INTEGER NOT NULL,   -- liabilities positive; subtracted in the totals
+        quantity REAL, memo_amount REAL, PRIMARY KEY (item, month));""")
+    con.executemany("INSERT INTO balances VALUES (?, '2026-01', '2026-01-01', ?, NULL, NULL)",
+                    [("Bank A", 1000), ("Loan", 400), ("Gone", 50)])
+    ensure_table(con, path)
+    ensure_table(con, path)                                      # a second run changes nothing
+    assert dict(con.execute("SELECT item, value_pence FROM balances")) == {"Bank A": 1000, "Loan": -400, "Gone": 50}
+
+
 def test_set_rejects_unknown_item_and_bad_month(tmp_path, con):
     s = sheet_for(tmp_path)
     with pytest.raises(ValueError, match="not a line item"):
