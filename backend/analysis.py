@@ -15,6 +15,7 @@ from collections import defaultdict
 
 import pandas as pd
 
+import balance_sheet
 from categorise import transfer_group
 from metrics import INCOME_GROUP, month_range
 
@@ -126,3 +127,33 @@ def liabilities_balance(con):
 def net_savings_contributions(con):
     return pd.read_sql_query("SELECT substr(date, 1, 7) as month, sum(amount_pence)/100.0 as net_contribution FROM transactions WHERE description IN ('Withdrawal', 'Deposit') GROUP BY month", 
                              con).set_index("month")
+
+
+def asset_tree(con, sheet, month):
+    """The assets side of the balance sheet for one month ('YYYY-MM'), as nested nodes for a
+    treemap: [{"name", "value", "children": [...]}, ...] by section, subsection, line and
+    sub-line. Values are pounds. Lines with no entry, zero or a negative value (e.g. an
+    overdrawn account) are left out, since a treemap can only show positive areas."""
+    i = int(month[5:]) - 1
+    data = balance_sheet.build_sheet(con, sheet, int(month[:4]))
+
+    def node(name, value, children=None):
+        if children is not None:
+            children = [c for c in children if c]
+            return {"name": name, "value": sum(c["value"] for c in children), "children": children} if children else None
+        return {"name": name, "value": value / 100} if value and value > 0 else None
+
+    def line(r):
+        if "children" in r:
+            return node(r["item"], None, [line(c) for c in r["children"]])
+        return node(r["item"], r["months"][i])
+
+    sections = []
+    for sec in data["assets"]["sections"]:
+        subs = []
+        for sub in sec["subsections"]:
+            lines = [line(r) for r in sub["rows"]]
+            subs.extend([node(sub["name"], None, lines)] if sub["name"] else lines)
+        sections.append(node(sec["name"], None, subs))
+    return [s for s in sections if s]
+

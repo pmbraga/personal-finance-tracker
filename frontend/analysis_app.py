@@ -20,6 +20,7 @@ from pathlib import Path
 
 import plotly.graph_objects as go
 import streamlit as st
+from streamlit_echarts import JsCode, st_echarts
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
@@ -27,7 +28,7 @@ import analysis  # noqa: E402
 
 DB_FILE = Path(os.environ.get("FINANCE_DB", ROOT / "data" / "database" / "transaction_db.db"))
 CONFIG_DIR = Path(os.environ.get("FINANCE_CONFIG", ROOT / "config"))
-BS_CONFIG = Path(os.environ.get("FINANCE_CONFIG", ROOT / "config" / "balance_sheet.json"))
+BS_CONFIG = CONFIG_DIR / "balance_sheet.json"
 
 # Order the groups as on the Dashboard, so each group keeps the same colour everywhere.
 GROUP_ORDER = ["Bills", "Entertainment", "Shopping", "Transport", "Food", "Other", "Services"]
@@ -90,6 +91,11 @@ def load_net_savings():
         return analysis.net_savings_contributions(con)
 
 @st.cache_data(ttl=15)
+def load_asset_tree(month):
+    with closing(analysis.connect(DB_FILE)) as con:
+        return analysis.asset_tree(con, analysis.balance_sheet.load_sheet(BS_CONFIG), month)
+
+@st.cache_data(ttl=15)
 def load_assets_liabilitites():
     with closing(analysis.connect(DB_FILE)) as con:
         assets = analysis.asset_balance(con)
@@ -139,51 +145,59 @@ c3.metric("Average income per month", f"£{income.amount.sum() / n_months:,.2f}"
 c4.metric("Months", n_months)
 
 
+c5, c6 = st.columns(2)
+
 # ---------------------------------------------------------------------------
 # 1. Monthly spending by group, with income as a line
 # ---------------------------------------------------------------------------
-st.subheader("Monthly spending by group")
-order = [g for g in GROUP_ORDER if g in set(spend.group)] + sorted(set(spend.group) - set(GROUP_ORDER))
-group_colour = {g: colours["series"][i % 8] for i, g in enumerate(order)}   # each group keeps its colour on the page
-fig = go.Figure()
-for group in order:
-    rows = spend[spend.group == group]
-    fig.add_bar(x=[label(m) for m in rows.month], y=rows.amount, name=group,
-                marker=dict(color=group_colour[group], line=dict(color=colours["surface"], width=2)),
-                hovertemplate="£%{y:,.2f}")
-fig.add_scatter(x=[label(m) for m in income.month], y=income.amount, name="Income", mode="lines+markers",
-                line=dict(color=colours["ink"], width=2), marker=dict(size=8, color=colours["ink"]),
-                hovertemplate="£%{y:,.2f}")
-fig.update_layout(barmode="stack")
-st.plotly_chart(style(fig, 420), use_container_width=True, config={"displayModeBar": False})
+with c5:
+    st.subheader("Monthly spending by group")
+    order = [g for g in GROUP_ORDER if g in set(spend.group)] + sorted(set(spend.group) - set(GROUP_ORDER))
+    group_colour = {g: colours["series"][i % 8] for i, g in enumerate(order)}   # each group keeps its colour on the page
+    fig = go.Figure()
+    for group in order:
+        rows = spend[spend.group == group]
+        fig.add_bar(x=[label(m) for m in rows.month], y=rows.amount, name=group,
+                    marker=dict(color=group_colour[group], line=dict(color=colours["surface"], width=2)),
+                    hovertemplate="£%{y:,.2f}")
+    fig.add_scatter(x=[label(m) for m in income.month], y=income.amount, name="Income", mode="lines+markers",
+                    line=dict(color=colours["ink"], width=2), marker=dict(size=8, color=colours["ink"]),
+                    hovertemplate="£%{y:,.2f}")
+    fig.update_layout(barmode="stack")
+    st.plotly_chart(style(fig, 420), use_container_width=True, config={"displayModeBar": False})
 
-with st.expander("Show the numbers"):
-    table = by_group.pivot_table(index="month", columns="group", values="amount", aggfunc="sum")
-    table = table[[g for g in order + ["Income"] if g in table.columns]]
-    table.index = table.index.map(label)
-    st.dataframe(table, use_container_width=True, column_config={c: st.column_config.NumberColumn(format="£%.2f") for c in table.columns})
+    with st.expander("Show the numbers"):
+        table = by_group.pivot_table(index="month", columns="group", values="amount", aggfunc="sum")
+        table = table[[g for g in order + ["Income"] if g in table.columns]]
+        table.index = table.index.map(label)
+        st.dataframe(table, use_container_width=True, column_config={c: st.column_config.NumberColumn(format="£%.2f") for c in table.columns})
 
 
 # ---------------------------------------------------------------------------
 # 2. One category over time, with a rolling average
 # ---------------------------------------------------------------------------
-st.subheader("Category trend")
-choices = [(g, c) for g in groups for c in groups[g]]
-left, right = st.columns([2, 1])
-group_name, category = left.selectbox("Category", choices, format_func=lambda gc: f"{gc[1]}  ·  {gc[0]}",
-                                      index=next((i for i, gc in enumerate(choices) if gc[0] == "Food"), 0))
-window = right.slider("Rolling average (months)", 1, 12, 3)
+with c6:
+    st.subheader("Category trend")
+    choices = [(g, c) for g in groups for c in groups[g]]
+    left, right = st.columns([2, 1])
+    group_name, category = left.selectbox("Category", choices, format_func=lambda gc: f"{gc[1]}  ·  {gc[0]}",
+                                        index=next((i for i, gc in enumerate(choices) if gc[0] == "Food"), 0))
+    window = right.slider("Rolling average (months)", 1, 12, 3)
 
-trend = load_trend(category, start, end, window)
-fig = go.Figure()
-fig.add_bar(x=[label(m) for m in trend.month], y=trend.amount, name=category,
-            marker=dict(color=group_colour.get(group_name, colours["series"][0])), hovertemplate="£%{y:,.2f}")
-fig.add_scatter(x=[label(m) for m in trend.month], y=trend["rolling"], name=f"{window}-month average",
-                mode="lines", line=dict(color=colours["ink"], width=2), hovertemplate="£%{y:,.2f}")
-st.plotly_chart(style(fig, 340), use_container_width=True, config={"displayModeBar": False})
+    trend = load_trend(category, start, end, window)
+    fig = go.Figure()
+    fig.add_bar(x=[label(m) for m in trend.month], y=trend.amount, name=category,
+                marker=dict(color=group_colour.get(group_name, colours["series"][0])), hovertemplate="£%{y:,.2f}")
+    fig.add_scatter(x=[label(m) for m in trend.month], y=trend["rolling"], name=f"{window}-month average",
+                    mode="lines", line=dict(color=colours["ink"], width=2), hovertemplate="£%{y:,.2f}")
+    st.plotly_chart(style(fig, 340), use_container_width=True, config={"displayModeBar": False})
 
-with st.expander("Show the numbers"):
-    st.dataframe(trend.assign(month=trend.month.map(label)), hide_index=True, use_container_width=True)
+    with st.expander("Show the numbers"):
+        st.dataframe(trend.assign(month=trend.month.map(label)), hide_index=True, use_container_width=True)
+
+# ---------------------------------------------------------------------------
+# BALANCE SHEET
+# ---------------------------------------------------------------------------
 
 st.title("Balance Sheet & Investments Analysis")
 
@@ -196,19 +210,102 @@ assets, liabilities = load_assets_liabilitites()
 net_contributions = load_net_savings()
 date_selector = st.selectbox("Choose a date", options=list(portfolio_value.index))
 
-c5, c6, c7, c8, c9, c10 = st.columns(6)
-c5.metric("Net portfolio value", f"£{portfolio_value.loc[date_selector, "total_value"]:,.2f}")
-c6.metric("Assets", f"£{assets['total_value'].get(date_selector, 0):,.2f}")
-c7.metric("Liabilitites", f"£{abs(liabilities['total_value'].get(date_selector, 0)):,.2f}")
-c8.metric("YTD Growth", f"£00000:,.2f")
-c9.metric("Monthly Net contributions", f"£{net_contributions['net_contribution'].get(date_selector, 0):,.2f}")
-c10.metric("YTD Net contributions", f"£{net_contributions["net_contribution"].cumsum().get(date_selector, 0):,.2f}")
+c7, c8, c9, c10, c11, c12 = st.columns(6)
+c7.metric("Net portfolio value", f"£{portfolio_value.loc[date_selector, "total_value"]:,.2f}")
+c8.metric("Assets", f"£{assets['total_value'].get(date_selector, 0):,.2f}")
+c9.metric("Liabilitites", f"£{abs(liabilities['total_value'].get(date_selector, 0)):,.2f}")
+c10.metric("Growth to date", f"£{(portfolio_value.loc[date_selector, "total_value"] - portfolio_value.loc[portfolio_value.index[0], "total_value"]):,.2f}")
+c11.metric("Monthly Net contributions", f"£{net_contributions['net_contribution'].get(date_selector, 0):,.2f}")
+c12.metric("Net contributions to date", f"£{net_contributions["net_contribution"].cumsum().get(date_selector, 0):,.2f}")
 
 # ---------------------------------------------------------------------------
 # 1. Treemap of total current investment portfolio
 # ---------------------------------------------------------------------------
 st.subheader("Investment health")
 
+c13, c14 = st.columns(2)
+
+with c13:
+    def mix(hex_a, hex_b, t):
+        """The colour t of the way from hex_a to hex_b (t=0 is hex_a)."""
+        a, b = (tuple(int(h[i:i + 2], 16) for i in (1, 3, 5)) for h in (hex_a, hex_b))
+        return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(a, b))
+
+
+    def text_on(hex_colour):
+        """Ink or white, whichever reads better on the colour."""
+        r, g, b = (int(hex_colour[i:i + 2], 16) / 255 for i in (1, 3, 5))
+        return "#0b0b0b" if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6 else "#ffffff"
+
+
+    def paint(nodes, slot=None, depth=0, counter=None):
+        """Colour the tree so the nesting shows:
+        - sections (depth 0) are neutral frames with a wide gap between them;
+        - each block inside a section takes the next PALETTE series colour, in fixed order;
+        - everything nested inside that block is a lighter tint of its colour, one step per level.
+        """
+        counter = counter if counter is not None else [0]
+        for n in nodes:
+            if depth == 0:
+                colour, gap = colours["axis"], 6
+            else:
+                if depth == 1:
+                    slot, counter[0] = counter[0] % 8, counter[0] + 1
+                colour, gap = mix(colours["series"][slot], colours["surface"], (0.22 if theme == "dark" else 0.3) * (depth - 1)), 3
+            n["itemStyle"] = {"color": colour, "borderColor": colour, "borderWidth": gap, "gapWidth": gap}
+            n["label"] = {"color": text_on(colour)}
+            n["upperLabel"] = {"color": colours["ink"] if depth == 0 else text_on(colour)}
+            if "children" in n:
+                paint(n["children"], slot, depth + 1, counter)
+        return nodes
+
+
+    def treemap(nodes):
+        """ECharts treemap options for the asset tree from analysis.asset_tree."""
+        total = sum(n["value"] for n in nodes)
+        money = "v => '£' + v.toLocaleString('en-GB', {minimumFractionDigits: 2, maximumFractionDigits: 2})"
+        return {
+            "tooltip": {"formatter": JsCode(
+                f"p => {{ const money = {money}; const path = p.treePathInfo.slice(1).map(t => t.name).join(' › ');"
+                f" return path + '<br><b>' + money(p.value) + '</b> · ' + (100 * p.value / {total}).toFixed(1) + '% of assets'; }}")},
+            "series": [{
+                "type": "treemap", "data": paint(nodes), "roam": False, "nodeClick": "zoomToNode",
+                "width": "100%", "height": "90%", "top": 0,
+                "itemStyle": {"gapWidth": 6, "borderWidth": 0, "borderColor": colours["surface"]},   # the space between sections
+                "breadcrumb": {"bottom": 0, "itemStyle": {"color": colours["grid"], "textStyle": {"color": colours["ink"]}}},
+                "label": {"show": True, "formatter": JsCode(
+                    f"p => {{ const money = {money}; return p.name + '\\n' + money(p.value); }}")},
+                "upperLabel": {"show": True, "height": 24, "fontWeight": "bold"},
+            }],
+        }
+
+    tree = load_asset_tree(date_selector)
+    if tree:
+        st.caption(f"Assets at {label(date_selector)}. Click a block to zoom in; use the bar below to zoom out.")
+        st_echarts(treemap(tree), height="460px", key="asset_treemap")
+    else:
+        st.info(f"No positive asset balances entered for {label(date_selector)}.")
+
+with c14:
+    # Net assets over time, with assets and liabilities behind it; the month shown in the treemap is marked.
+    trend_months = list(portfolio_value.index)
+    st.caption(f"Net assets, {label(trend_months[0])} to {label(trend_months[-1])}. "
+               f"The marker is the month in the treemap.")
+    x = [label(m) for m in trend_months]
+    fig = go.Figure()
+    fig.add_scatter(x=x, y=assets["total_value"].reindex(trend_months).fillna(0), name="Assets", mode="lines",
+                    line=dict(color=colours["muted"], width=1.5), hovertemplate="£%{y:,.2f}")
+    fig.add_scatter(x=x, y=liabilities["total_value"].reindex(trend_months).fillna(0).abs(), name="Liabilities",
+                    mode="lines", line=dict(color=colours["muted"], width=1.5, dash="dot"), hovertemplate="£%{y:,.2f}")
+    fig.add_scatter(x=x, y=portfolio_value["total_value"], name="Net assets", mode="lines+markers",
+                    line=dict(color=colours["ink"], width=2), marker=dict(size=6, color=colours["ink"]),
+                    hovertemplate="£%{y:,.2f}")
+    fig.add_scatter(x=[label(date_selector)], y=[portfolio_value.loc[date_selector, "total_value"]], showlegend=False,
+                    mode="markers", hoverinfo="skip",
+                    marker=dict(size=13, color=colours["series"][0], line=dict(color=colours["surface"], width=2)))
+    fig.add_vline(x=trend_months.index(date_selector), line=dict(color=colours["axis"], width=1, dash="dot"))
+    fig.update_yaxes(rangemode="tozero")
+    st.plotly_chart(style(fig, 460), use_container_width=True, config={"displayModeBar": False})
 # ---------------------------------------------------------------------------
 # 2. Investment and portfolio evolution over time
 # ---------------------------------------------------------------------------
@@ -226,7 +323,8 @@ st.subheader("External data")
 ticks = analysis.portfolio_instruments(BS_CONFIG)
 historical_data = analysis.fetch_historical_data(ticks)
 
-for inst in ticks:
-    candlestick_chart = go.Figure(data=[go.Candlestick(x=historical_data[inst].index, open=historical_data[inst]['Open'], high=historical_data[inst]['High'], low=historical_data[inst]['Low'], close=historical_data[inst]['Close'])])
-    candlestick_chart.update_layout(title=f"{inst} Candlestick Chart", xaxis_rangeslider_visible=False)
-    st.plotly_chart(candlestick_chart, use_container_width=True)
+instrument_selector = st.selectbox("Choose an investment", options=list(ticks))
+
+candlestick_chart = go.Figure(data=[go.Candlestick(x=historical_data[instrument_selector].index, open=historical_data[instrument_selector]['Open'], high=historical_data[instrument_selector]['High'], low=historical_data[instrument_selector]['Low'], close=historical_data[instrument_selector]['Close'])])
+candlestick_chart.update_layout(title=f"{instrument_selector} Candlestick Chart", xaxis_rangeslider_visible=False)
+st.plotly_chart(candlestick_chart, use_container_width=True)
