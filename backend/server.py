@@ -20,6 +20,7 @@ WHAT THE API OFFERS (the screen uses these; you can also open them in a browser)
     POST  /api/recategorise          re-apply rules.json and transfer detection
     GET   /api/balance_sheet?year=   the balance sheet, as numbers (layout from balance_sheet.json)
     PUT   /api/balances/{item}/{month}   set (or clear) one balance-sheet cell
+    PUT   /api/archived/{tab}        hide or show a P&L or Balance Sheet row (tab: pnl, balance_sheet)
     GET   /api/dashboard?year=&through=  totals and averages Jan..through, budgets, savings, notes
     PUT   /api/budgets/{category}    expected monthly amount for a Bills category (null clears)
     GET/POST /api/notes, GET/PUT/DELETE /api/notes/{id}   dated notes with a title
@@ -49,11 +50,13 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel
 
+import archived
 import balance_sheet
 import categorise
 import export
 import metrics
 from io import BytesIO
+from archived import ARCHIVED_FILE
 from balance_sheet import SHEET_FILE
 from categorise import (BANK_MAP_FILE, CATEGORIES_FILE, DB_FILE, PROJECT_ROOT, RULES_FILE,
                         clean_merchant, ensure_schema, find_category, load_categories, set_manual)
@@ -88,6 +91,11 @@ class BalanceUpdate(BaseModel):
     memo_amount: Optional[float] = None  # amount in the item's memo currency
 
 
+class ArchiveUpdate(BaseModel):
+    name: str                            # a category (P&L) or a balance-sheet line
+    archived: bool                       # false = show it again
+
+
 class BudgetUpdate(BaseModel):
     monthly_pence: Optional[int] = None  # null = no expected amount
 
@@ -112,7 +120,7 @@ class TargetUpdate(BaseModel):
 
 
 def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULES_FILE,
-               bank_map_file=BANK_MAP_FILE, sheet_file=SHEET_FILE, dev=False):
+               bank_map_file=BANK_MAP_FILE, sheet_file=SHEET_FILE, archived_file=ARCHIVED_FILE, dev=False):
     app = FastAPI(title="Finance")
     started = time.time_ns()     # changes whenever the server restarts
 
@@ -184,7 +192,8 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
             years = [int(r[0]) for r in con.execute(
                 "SELECT DISTINCT substr(date, 1, 4) FROM transactions ORDER BY 1 DESC")]
             year = year or (years[0] if years else date.today().year)
-            return {**metrics.pnl(con, groups(), known, year), "years": years, "coverage": coverage(con)}
+            return {**metrics.pnl(con, groups(), known, year), "years": years, "coverage": coverage(con),
+                    "archived": archived_rows()["pnl"]}
 
     @app.get("/api/transactions")
     def transactions(search: str = "", account: str = "", month: str = "", category: str = "",
@@ -259,14 +268,20 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
         except (ValueError, FileNotFoundError) as e:
             raise HTTPException(503, str(e))
 
+    def archived_rows():                # a broken archived.json is reported, not a crash
+        try:
+            return archived.load(archived_file)
+        except ValueError as e:
+            raise HTTPException(503, str(e))
+
+    def sheet_for(con, layout, year):   # the sheet plus which of its lines are archived
+        return {**balance_sheet.build_sheet(con, layout, year), "archived": archived_rows()["balance_sheet"]}
+
     @app.get("/api/balance_sheet")
     def get_balance_sheet(year: Optional[int] = None):
         layout = sheet_layout()
         with db() as con:
-            if year is None:            # latest year with any entry, else this year
-                latest = con.execute("SELECT MAX(substr(month, 1, 4)) FROM balances").fetchone()[0]
-                year = int(latest) if latest else date.today().year
-            return balance_sheet.build_sheet(con, layout, year)
+            return sheet_for(con, layout, year or balance_sheet.default_year(con))
 
     @app.get("/api/export.xlsx")
     def export_excel(year: Optional[int] = None):
@@ -290,7 +305,21 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
             else:
                 balance_sheet.set_balance(con, layout, item, month, body.value_pence,
                                           body.quantity, body.memo_amount)
-            return balance_sheet.build_sheet(con, layout, int(month[:4]))
+            return sheet_for(con, layout, int(month[:4]))
+
+    @app.put("/api/archived/{tab}")
+    def put_archived(tab: str, body: ArchiveUpdate):
+        """Hide (or show again) a row on the P&L or Balance Sheet. Totals are not affected."""
+        if tab == "pnl":
+            name = find_category(body.name, load_categories(categories_file))
+        elif tab == "balance_sheet":
+            name = body.name if body.name in balance_sheet.item_names(sheet_layout()) else None
+        else:
+            raise HTTPException(404, f"tab must be one of {list(archived.TABS)}")
+        if name is None:
+            raise HTTPException(422, f"'{body.name}' is not a row on that tab")
+        archived_rows()                 # refuse to overwrite a file with problems in it
+        return {"archived": archived.set_archived(archived_file, tab, name, body.archived)}
 
     @app.get("/api/dashboard")
     def get_dashboard(year: Optional[int] = None, through: Optional[int] = None):
