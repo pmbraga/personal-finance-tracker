@@ -1,5 +1,6 @@
 """Tests for server.py (the API). Run with: pytest -v"""
 import json
+from datetime import date
 import os
 import sqlite3
 from pathlib import Path
@@ -21,7 +22,7 @@ def setup(tmp_path, rows):
     """rows: (date, description, pounds, account[, category])"""
     paths = {"db": tmp_path / "f.db", "cats": tmp_path / "categories.json",
              "rules": tmp_path / "rules.json", "bank": tmp_path / "bank.json",
-             "sheet": tmp_path / "balance_sheet.json"}
+             "sheet": tmp_path / "balance_sheet.json", "archived": tmp_path / "archived.json"}
     paths["cats"].write_text(json.dumps(CATS))
     paths["sheet"].write_text(json.dumps(SHEET))
     paths["rules"].write_text("[]")
@@ -37,7 +38,8 @@ def setup(tmp_path, rows):
 
 
 def client_for(paths):
-    return TestClient(create_app(paths["db"], paths["cats"], paths["rules"], paths["bank"], paths["sheet"]))
+    return TestClient(create_app(paths["db"], paths["cats"], paths["rules"], paths["bank"], paths["sheet"],
+                                 paths["archived"]))
 
 
 @pytest.fixture
@@ -280,7 +282,7 @@ def test_balance_sheet_round_trip(tmp_path):
     put(c, "ETF", "2026-02", value_pence=5000, quantity=2.5)
     put(c, "Loan", "2026-02", value_pence=3000)
     put(c, "Bank", "2026-01", value_pence=10000)
-    d = c.get("/api/balance_sheet").json()                           # defaults to the latest year with entries
+    d = c.get("/api/balance_sheet?year=2026").json()
     assert d["year"] == 2026 and d["as_of"][1] == "2026-02-02"
     banks = d["assets"]["sections"][0]["subsections"][0]
     assert [row["item"] for row in banks["rows"]] == ["Bank", "ISA"]
@@ -288,6 +290,8 @@ def test_balance_sheet_round_trip(tmp_path):
     assert d["liabilities"]["months"][1] == 3000
     assert d["net"][:3] == [10000, 14345, None] and d["change"][1] == 4345
     assert c.get("/api/balance_sheet?year=2030").json()["net"] == [None] * 12
+    d = c.get("/api/balance_sheet").json()                           # defaults to the current year (or later)
+    assert d["year"] == max(2026, date.today().year) and date.today().year in d["years"]
 
 
 def test_clearing_a_balance_cell(tmp_path):
@@ -310,6 +314,47 @@ def test_broken_layout_gives_503(tmp_path):
     paths["sheet"].write_text(json.dumps({"assets": {"S": [{"name": "X"}, {"name": "X"}]}, "liabilities": {}}))
     r = client_for(paths).get("/api/balance_sheet")
     assert r.status_code == 503 and "more than once" in r.json()["detail"]
+
+
+# ---------- archived rows ----------
+
+def archive(client, tab, name, on=True):
+    return client.put(f"/api/archived/{tab}", json={"name": name, "archived": on})
+
+
+def test_archiving_hides_rows_but_keeps_totals(tmp_path):
+    paths = setup(tmp_path, [("2026-01-02", "LANDLORD", -800, "barclays", "Rent")])
+    c = client_for(paths)
+    before = c.get("/api/pnl?year=2026").json()
+    assert before["archived"] == [] and c.get("/api/balance_sheet").json()["archived"] == []
+
+    assert archive(c, "pnl", "rent").json() == {"archived": ["Rent"]}      # spelled as in categories.json
+    assert archive(c, "balance_sheet", "ISA").json() == {"archived": ["ISA"]}   # a parent line is allowed
+    after = c.get("/api/pnl?year=2026").json()
+    assert after["archived"] == ["Rent"] and after["totals"] == before["totals"]
+    assert c.get("/api/balance_sheet").json()["archived"] == ["ISA"]
+    assert put(c, "Bank", "2026-01", value_pence=1).json()["archived"] == ["ISA"]   # saving a cell keeps it
+    assert json.loads(paths["archived"].read_text()) == {"pnl": ["Rent"], "balance_sheet": ["ISA"]}
+
+    assert archive(c, "pnl", "Rent", on=False).json() == {"archived": []}
+    assert archive(c, "pnl", "Rent", on=False).json() == {"archived": []}  # unarchiving twice is fine
+
+
+def test_archiving_rejects_unknown_rows_and_tabs(tmp_path):
+    c = client_for(setup(tmp_path, []))
+    assert archive(c, "pnl", "Bank").status_code == 422                  # a balance-sheet line, not a category
+    assert archive(c, "balance_sheet", "Nope").status_code == 422
+    assert archive(c, "budget", "Rent").status_code == 404
+
+
+def test_broken_archived_file_gives_503(tmp_path):
+    paths = setup(tmp_path, [])
+    paths["archived"].write_text(json.dumps({"pnl": "Rent"}))
+    c = client_for(paths)
+    r = c.get("/api/pnl")
+    assert r.status_code == 503 and "'pnl' must be a list" in r.json()["detail"]
+    assert archive(c, "pnl", "Rent").status_code == 503
+    assert json.loads(paths["archived"].read_text()) == {"pnl": "Rent"}   # left alone for you to fix
 
 
 # ---------- dashboard ----------

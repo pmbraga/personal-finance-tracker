@@ -5,7 +5,7 @@ from datetime import date
 
 import pytest
 
-from balance_sheet import (build_sheet, delete_balance, first_business_day, load_sheet,
+from balance_sheet import (build_sheet, default_year, delete_balance, first_business_day, load_sheet,
                            ensure_table, set_balance)
 
 LAYOUT = {
@@ -45,6 +45,12 @@ def test_layout_is_normalised(tmp_path):
     assert s["leaves"]["Loan"]["side"] == "liabilities"
 
 
+def test_trading_flag_is_allowed(tmp_path):
+    s = sheet_for(tmp_path, {"assets": {"S": [{"name": "ISA", "trading": True, "items": [
+        {"name": "ETF", "ticker": "VUSA.L"}]}]}, "liabilities": {}})
+    assert set(s["leaves"]) == {"ETF"}
+
+
 @pytest.mark.parametrize("layout, message", [
     ({"assets": {}}, "top-level keys"),
     ({"assets": {"S": [{"name": "X"}, {"name": "X"}]}, "liabilities": {}}, "more than once"),
@@ -52,6 +58,7 @@ def test_layout_is_normalised(tmp_path):
     ({"assets": {"S": [{"title": "X"}]}, "liabilities": {}}, "non-empty 'name'"),
     ({"assets": {"S": [{"name": "A", "items": [{"name": "B", "items": [{"name": "C"}]}]}]},
       "liabilities": {}}, "one level deep"),
+    ({"assets": {"S": [{"name": "X", "trading": "yes"}]}, "liabilities": {}}, "'trading' must be true or false"),
 ])
 def test_layout_problems_are_reported(tmp_path, layout, message):
     with pytest.raises(ValueError, match=message):
@@ -119,7 +126,7 @@ def test_totals_net_and_change(tmp_path, con):
     put("Bank A", "2026-02", 13000); put("Loan", "2026-02", 3000)
     con.execute("INSERT INTO balances VALUES ('Gone', '2026-02', '2026-02-02', 999, NULL, NULL)")  # no longer in the layout
 
-    d = build_sheet(con, s, 2026)
+    d = build_sheet(con, s, 2026, today=date(2026, 3, 1))
     current, non_current = d["assets"]["sections"]
     banks, trading = current["subsections"]
     assert banks["rows"][1]["months"][0] == 0                     # entered zero stays zero
@@ -140,6 +147,25 @@ def test_totals_net_and_change(tmp_path, con):
 
 
 def test_empty_year_is_all_blank(tmp_path, con):
-    d = build_sheet(con, sheet_for(tmp_path), 2030)
+    d = build_sheet(con, sheet_for(tmp_path), 2030, today=date(2026, 3, 1))
     assert d["net"] == [None] * 12 and d["change"] == [None] * 12
-    assert d["assets"]["months"] == [None] * 12 and d["years"] == [2030]
+    assert d["assets"]["months"] == [None] * 12 and d["years"] == [2030, 2026]
+
+
+def test_new_year_is_offered_before_it_has_entries(tmp_path, con):
+    s = sheet_for(tmp_path)
+    set_balance(con, s, "Bank A", "2026-12", 10000)
+    new_year = date(2027, 1, 1)
+    assert default_year(con, today=new_year) == 2027
+    assert default_year(con, today=date(2026, 12, 31)) == 2026
+    d = build_sheet(con, s, 2027, today=new_year)
+    assert d["years"] == [2027, 2026]
+    assert d["net"][0] is None and d["change"][0] is None          # nothing entered for January yet
+    set_balance(con, s, "Bank A", "2027-01", 12000)
+    assert build_sheet(con, s, 2027, today=new_year)["change"][0] == 2000   # compared with last December
+
+
+def test_default_year_with_no_entries_or_entries_ahead(tmp_path, con):
+    assert default_year(con, today=date(2026, 5, 1)) == 2026
+    set_balance(con, sheet_for(tmp_path), "Bank A", "2028-01", 1)
+    assert default_year(con, today=date(2026, 5, 1)) == 2028
