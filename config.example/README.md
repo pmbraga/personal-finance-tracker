@@ -40,10 +40,21 @@ A line item is an object with:
 | `unit` | Optional, e.g. `"shares"`. Adds a quantity sub-row under the item. |
 | `memo_currency` | Optional ISO code, e.g. `"EUR"`. Adds a sub-row for the amount in that currency. Display only; totals use the GBP value. |
 | `savings` | Optional `true`. Counts this line (and its children) towards the "savings" figure on the Dashboard. |
+| `trading` | Optional `true` on a parent line. The Analysis tab fetches prices for the `ticker` of each of its children. |
 | `ticker` | Optional. Not used yet; reserved for automatic pricing. |
 
 Values are entered month by month in the app's Balance Sheet tab. Liabilities are entered
 as positive numbers and subtracted. A missing value shows as blank, not zero.
+
+## `archived.json` (optional)
+
+Rows hidden from the P&L and Balance Sheet tabs. The app's **Archive** buttons write it, and
+you can edit it by hand. Archived rows still count in every total, and "Show archived" brings
+them back on screen. Archiving a balance-sheet parent hides its children too.
+
+```json
+{"pnl": ["Old gym"], "balance_sheet": ["Closed current account"]}
+```
 
 Run `python backend/categorise.py` after editing. Problems in these files are reported
 with line-by-line hints before anything in the database changes.

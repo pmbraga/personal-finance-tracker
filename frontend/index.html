@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Finance Dashboard</title>
+  <title>Materiality</title>
   <style>
     :root {
       --bg: #fff;
@@ -227,6 +227,32 @@
     tr.cat td[data-cat]:hover {
       background: var(--sub);
       text-decoration: underline
+    }
+
+    button.arch {
+      float: right;
+      margin-left: 12px;
+      padding: 0 6px;
+      font-size: 11px;
+      color: var(--muted);
+      background: none;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      visibility: hidden
+    }
+
+    tr:hover button.arch,
+    button.arch:focus-visible {
+      visibility: visible
+    }
+
+    tr.archived th,
+    tr.archived td {
+      opacity: .5
+    }
+
+    table.hide-archived tr.archived {
+      display: none
     }
 
     tr.subhead th {
@@ -577,7 +603,9 @@
     </section>
     <section id="pnl">
       <div class="bar"><label>Year <select id="year"></select></label>
-        <span style="color:var(--muted)">Click a group to collapse it. Click an amount to see its transactions.</span>
+        <label hidden><input type="checkbox" id="pnlShowArch"> <span>Show archived</span></label>
+        <span style="color:var(--muted)">Click a group to collapse it. Click an amount to see its transactions.
+          Archive hides a row; it still counts in the totals.</span>
       </div>
       <div class="wrap">
         <table id="pnlTable" class="sheet"></table>
@@ -585,8 +613,10 @@
     </section>
     <section id="bs" hidden>
       <div class="bar"><label>Year <select id="bsYear"></select></label>
+        <label hidden><input type="checkbox" id="bsShowArch"> <span>Show archived</span></label>
         <span style="color:var(--muted)">Click a cell to enter a balance as at the first business day of the month.
-          Enter saves, Escape cancels. Liabilities are entered as positive numbers.</span>
+          Enter saves, Escape cancels. Liabilities are entered as positive numbers.
+          Archive hides a row; it still counts in the totals.</span>
       </div>
       <div class="wrap">
         <table id="bsTable" class="sheet"></table>
@@ -685,18 +715,44 @@
     function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2200); }
     function setCoverage(c) { $('#cov').textContent = `${c.uncategorised.toLocaleString()} of ${c.total.toLocaleString()} transactions uncategorised`; }
 
+    /* ---------- archived rows (P&L and Balance Sheet) ---------- */
+    const archBtn = (tab, name, on) =>
+      `<button class="arch" data-tab="${tab}" data-name="${esc(name)}" title="${on ? 'Show this row again' : 'Hide this row; it still counts in the totals'}">${on ? 'Unarchive' : 'Archive'}</button>`;
+    function syncArchived(table, box) {   // hide archived rows unless "Show archived" is ticked
+      const n = $(table).querySelectorAll('tr.archived button.arch').length;
+      $(table).classList.toggle('hide-archived', !$(box).checked);
+      $(box).parentElement.hidden = !n && !$(box).checked;
+      $(box).nextElementSibling.textContent = `Show archived (${n})`;
+    }
+    async function toggleArchived(btn) {
+      const { tab, name } = btn.dataset, on = !btn.closest('tr').classList.contains('archived');
+      try {
+        await api('/api/archived/' + tab, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, archived: on })
+        });
+        await (tab === 'pnl' ? loadPnl() : loadBs());
+        toast(on ? `Archived ${name}` : `${name} is shown again`);
+      } catch (e) { alert(e.message); }
+    }
+    $('#pnlShowArch').onchange = () => syncArchived('#pnlTable', '#pnlShowArch');
+    $('#bsShowArch').onchange = () => syncArchived('#bsTable', '#bsShowArch');
+
     /* ---------- P&L tab ---------- */
     const cells = (line, cat) =>
       line.months.map((v, i) => `<td class="n ${v < 0 ? 'neg' : ''}"${cat !== undefined ? ` data-cat="${esc(cat)}" data-m="${i}"` : ''}>${money(v)}</td>`).join('')
       + `<td class="n ytd ${line.total < 0 ? 'neg' : ''}">${money(line.total)}</td>`;
-    const tr = (cls, label, line, cat) => `<tr class="${cls}"><th>${esc(label)}</th>${cells(line, cat)}</tr>`;
+    const tr = (cls, label, line, cat, extra = '') => `<tr class="${cls}"><th>${esc(label)}${extra}</th>${cells(line, cat)}</tr>`;
 
     function renderPnl(d) {
+      const arch = new Set(d.archived);
       let g = 0, h = `<thead><tr><th>${d.year}</th>${MONTHS.map(m => `<th class="n">${m}</th>`).join('')}<th class="n">Year to date</th></tr></thead><tbody>`;
       const section = s => {
         const id = 'g' + g++;
         h += `<tr class="group" data-g="${id}"><th>▾ ${esc(s.group)}</th>${cells(s.total)}</tr>`;
-        s.rows.forEach(r => h += tr('cat ' + id, r.category, r, r.category));
+        s.rows.forEach(r => {
+          const a = arch.has(r.category);
+          h += tr(`cat ${id}${a ? ' archived' : ''}`, r.category, r, r.category, archBtn('pnl', r.category, a));
+        });
       };
       const T = d.totals, exp = d.sections.filter(s => s.kind === 'expense');
       d.sections.filter(s => s.kind === 'income').forEach(section);
@@ -712,6 +768,7 @@
       if (T.unrecognised.total !== 0) h += tr('warn', 'Category not in categories.json', T.unrecognised);
       h += tr('memo', 'Transfers between accounts (should be near zero)', T.transfers);
       $('#pnlTable').innerHTML = h + '</tbody>';
+      syncArchived('#pnlTable', '#pnlShowArch');
     }
     async function loadPnl() {
       const d = await api('/api/pnl?year=' + year);
@@ -721,6 +778,8 @@
       group.closest('table').querySelectorAll('.' + group.dataset.g).forEach(r => r.hidden = !r.hidden);
     }
     $('#pnlTable').addEventListener('click', e => {
+      const btn = e.target.closest('button.arch');
+      if (btn) return toggleArchived(btn);
       const group = e.target.closest('tr.group');
       if (group) { toggleGroup(group); return; }
       const td = e.target.closest('td[data-cat]');
@@ -784,15 +843,19 @@
       const edit = item ? ` class="n edit" data-item="${esc(item)}" data-m="${i}" data-field="${field || 'value'}"` : ` class="n ${v < 0 ? 'neg' : ''}"`;
       return `<td${edit}>${text}</td>`;
     }).join('');
-    const bsTr = (cls, label, months, item, field) => `<tr class="${cls}"><th>${esc(label)}</th>${bsCells(months, item, field)}</tr>`;
+    const bsTr = (cls, label, months, item, field, extra = '') =>
+      `<tr class="${cls}"><th>${esc(label)}${extra}</th>${bsCells(months, item, field)}</tr>`;
 
     function renderBs(d) {
       bsData = d; bsRows = {};
+      const arch = new Set(d.archived);
       let g = 0, h = `<thead><tr><th>${d.year}</th>${MONTHS.map((m, i) =>
         `<th class="n">${m}<small>${d.as_of[i].slice(8)}/${d.as_of[i].slice(5, 7)}</small></th>`).join('')}</tr></thead><tbody>`;
-      const leaf = (r, cls) => {                       // a value line plus its optional quantity / memo sub-rows
+      const leaf = (r, cls, parentArchived) => {      // a value line plus its optional quantity / memo sub-rows
         bsRows[r.item] = r;
-        h += bsTr(cls, r.item, r.months, r.item);
+        const a = parentArchived || arch.has(r.item);
+        if (a) cls += ' archived';                     // the sub-rows below copy cls, so they hide with it
+        h += bsTr(cls, r.item, r.months, r.item, undefined, parentArchived ? '' : archBtn('balance_sheet', r.item, a));
         if (r.quantity) h += bsTr(cls.replace(/\b(cat|child)\b/, 'sub'), r.unit, r.quantity, r.item, 'quantity');
         if (r.memo) h += bsTr(cls.replace(/\b(cat|child)\b/, 'sub'), r.memo_currency, r.memo, r.item, 'memo');
       };
@@ -805,8 +868,10 @@
             if (sub.name) h += `<tr class="subhead ${id}"><th>${esc(sub.name)}</th><td colspan="12"></td></tr>`;
             sub.rows.forEach(r => {
               if (!r.children) return leaf(r, 'cat ' + id);
-              h += bsTr('cat ' + id, r.item, r.months);   // computed from its children, so not editable
-              r.children.forEach(c => leaf(c, 'child ' + id));
+              const a = arch.has(r.item);                  // archiving a parent hides its children too
+              h += bsTr(`cat ${id}${a ? ' archived' : ''}`, r.item, r.months,   // computed from its children, so not editable
+                undefined, undefined, archBtn('balance_sheet', r.item, a));
+              r.children.forEach(c => leaf(c, 'child ' + id, a));
             });
             if (sub.name) h += bsTr('subtotal ' + id, 'Total ' + sub.name, sub.months);
           });
@@ -819,6 +884,7 @@
       h += bsTr('total', 'Net assets', d.net);
       h += bsTr('memo', 'Change from previous month', d.change);
       $('#bsTable').innerHTML = h + '</tbody>';
+      syncArchived('#bsTable', '#bsShowArch');
       const note = $('#bsNote');
       note.hidden = !d.orphans.length;
       note.textContent = d.orphans.length ? `Entries exist for lines no longer in balance_sheet.json: ${d.orphans.join(', ')}` : '';
@@ -858,6 +924,8 @@
       inp.addEventListener('blur', () => finish(true));
     }
     $('#bsTable').addEventListener('click', e => {
+      const btn = e.target.closest('button.arch');
+      if (btn) return toggleArchived(btn);
       const group = e.target.closest('tr.group');
       if (group && group.dataset.g) return toggleGroup(group);
       const td = e.target.closest('td.edit');
