@@ -208,7 +208,7 @@ st.title("Balance Sheet & Investments Analysis")
 portfolio_value = load_balances()
 assets, liabilities = load_assets_liabilitites()
 net_contributions = load_net_savings()
-date_selector = st.selectbox("Choose a date", options=list(portfolio_value.index))
+date_selector = st.selectbox("Choose a date", options=list(reversed(portfolio_value.index)))
 
 c7, c8, c9, c10, c11, c12 = st.columns(6)
 c7.metric("Net portfolio value", f"£{portfolio_value.loc[date_selector, "total_value"]:,.2f}")

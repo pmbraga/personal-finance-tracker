@@ -94,13 +94,17 @@ def portfolio_instruments(config_file):
     with open(config_file) as f:
         data = json.load(f) 
 
-    keys = [item['name'] for item in data["assets"]["Current assets"]["Trading"]]
-    new_dict = dict(zip(keys, data["assets"]["Current assets"]["Trading"]))
+    keys = [item['name'] for item in data["assets"]["Current assets"]["Savings"]]
+    new_dict = dict(zip(keys, data["assets"]["Current assets"]["Savings"]))
+
+    trading_accounts = [k for k in keys if new_dict[k].get("trading")]
 
     ticks = []
 
-    for i in new_dict["Stocks & Shares ISA"]["items"]:
-        ticks.append(i["ticker"])
+    for account in trading_accounts:
+        for i in new_dict[account]["items"]:
+            ticks.append(i["ticker"])
+
     return ticks
 
 def fetch_historical_data(tickers):
