@@ -19,7 +19,8 @@ from categorise import CONFIG_DIR
 
 SHEET_FILE = CONFIG_DIR / "balance_sheet.json"
 SIDES = ("assets", "liabilities")
-ITEM_KEYS = {"name", "items", "unit", "memo_currency", "ticker", "savings"}
+ITEM_KEYS = {"name", "items", "unit", "memo_currency", "ticker", "savings", "trading"}
+FLAG_KEYS = ("savings", "trading")      # optional true/false keys
 MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
 TABLE = """
@@ -60,8 +61,9 @@ def load_sheet(path=SHEET_FILE):
         name = item["name"]
         for key in sorted(set(item) - ITEM_KEYS):
             problems.append(f"{where} / {name}: unknown key '{key}' (allowed: {sorted(ITEM_KEYS)})")
-        if not isinstance(item.get("savings", False), bool):
-            problems.append(f"{where} / {name}: 'savings' must be true or false")
+        for flag in FLAG_KEYS:
+            if not isinstance(item.get(flag, False), bool):
+                problems.append(f"{where} / {name}: '{flag}' must be true or false")
         if name in seen:
             problems.append(f"'{name}' appears more than once; names must be unique")
         seen.add(name)
@@ -87,6 +89,12 @@ def load_sheet(path=SHEET_FILE):
         raise ValueError(f"Problems in {Path(path).name}:\n  - " + "\n  - ".join(problems))
     sheet["leaves"] = leaves
     return sheet
+
+
+def item_names(sheet):
+    """Every line in the layout, subtotals (parents) as well as the items that hold values."""
+    return {i["name"] for side in SIDES for section in sheet[side] for sub in section["subsections"]
+            for item in sub["items"] for i in (item, *item.get("items", []))}
 
 
 # ---------------------------------------------------------------------------
@@ -151,9 +159,19 @@ def _add(lines):
     return out
 
 
-def build_sheet(con, sheet, year):
+def default_year(con, today=None):
+    """The year the Balance Sheet opens on: the latest year with any entry, or the current
+    year if that is later, so a new year can be filled in from its first day."""
+    today = today or date.today()
+    latest = con.execute("SELECT MAX(substr(month, 1, 4)) FROM balances").fetchone()[0]
+    return max(int(latest), today.year) if latest else today.year
+
+
+def build_sheet(con, sheet, year, today=None):
     """Everything the Balance Sheet screen needs for one year (pence, blanks as None).
-    Liabilities come back positive, as shown on screen; net assets subtract them."""
+    Liabilities come back positive, as shown on screen; net assets subtract them.
+    The years offered always include the current one, even before it has any entries."""
+    today = today or date.today()
     months = [f"{year}-{m:02d}" for m in range(1, 13)]
     last_december = f"{year - 1}-12"
     entries = {(i, m): (v, q, memo) for i, m, v, q, memo in con.execute(
@@ -201,7 +219,7 @@ def build_sheet(con, sheet, year):
     years = {int(y) for (y,) in con.execute("SELECT DISTINCT substr(month, 1, 4) FROM balances")}
     orphans = [i for (i,) in con.execute("SELECT DISTINCT item FROM balances ORDER BY 1")
                if i not in sheet["leaves"]]
-    return {"year": year, "years": sorted(years | {year}, reverse=True),
+    return {"year": year, "years": sorted(years | {year, today.year}, reverse=True),
             "as_of": [first_business_day(year, m).isoformat() for m in range(1, 13)],
             "assets": sides["assets"], "liabilities": sides["liabilities"],
             "net": net, "change": change, "orphans": orphans}
