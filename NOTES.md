@@ -144,6 +144,13 @@ a path or a buffer; the API streams it from `/api/export.xlsx`, the CLI writes t
 
 A FastAPI app serving a single-page UI. See [The web app and API](#the-web-app-and-api).
 
+The UI has no build step; the browser loads ES modules directly. `index.html` holds the
+header and an empty `<section>` per tab. `app.js` fills each one from
+`pages/<page>/<page>.html` and calls that page's module: `setup()` once to attach handlers,
+`init(meta)` once `/api/meta` has loaded, and `show()` whenever the tab is opened.
+Helpers shared between pages are in `shared/` (`util.js`, `state.js`, `archived.js`,
+`base.css`). The server serves only `.html`, `.js` and `.css` files from `frontend/`.
+
 ---
 
 ## Project layout
@@ -175,7 +182,11 @@ personal-finance-tracker/
 │   ├── bank_category_map.json   bank category -> your category
 │   └── balance_sheet.json       balance sheet lines (sections, items, units, memo currencies)
 ├── frontend/
-│   ├── index.html               the UI (all tabs; Analysis is an iframe)
+│   ├── index.html               the UI shell: header and one empty section per tab
+│   ├── app.js                   loads the pages, switches tabs, runs the header buttons
+│   ├── shared/                  base.css, util.js, state.js, archived.js
+│   ├── pages/                   one folder per tab: dashboard, pnl, balance-sheet, budget,
+│   │                            analysis (an iframe), transactions; each has .html/.js/.css
 │   ├── analysis_app.py          the Analysis tab, a Streamlit page
 │   └── temp_ui.ipynb            scratch notebook for data-integrity checks (read-only connection)
 ├── data/                        git-ignored
@@ -423,8 +434,6 @@ Found while reviewing the code. None are fixed yet.
   `load_schema()` or pass the format straight to `pd.to_datetime`.
 - **Filename typo.** `import_lablels.py` should be `import_labels.py` (the docstring
   already uses the correct name).
-- **Docstring drift.** `server.py` refers to `ui/index.html`; the file is
-  `frontend/index.html`.
 - **Scratch notebook** contains an unfinished `INSERT` template cell. It runs on a
   read-only connection so it is harmless, but should be removed before the notebook is
   relied on.
@@ -437,7 +446,7 @@ Found while reviewing the code. None are fixed yet.
 # run the API tests
 pytest backend/tests -v
 
-# dev server: page reloads when frontend/index.html is saved,
+# dev server: page reloads when a UI file under frontend/ is saved,
 # server restarts when a .py file is saved
 python backend/server.py --dev
 ```

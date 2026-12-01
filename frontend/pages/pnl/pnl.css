@@ -1,0 +1,25 @@
+/* P&L tab */
+
+tr.cat td[data-cat] {
+  cursor: pointer
+}
+
+tr.cat td[data-cat]:hover {
+  background: var(--sub);
+  text-decoration: underline
+}
+
+tr.sep th {
+  padding-top: 18px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: none
+}
+
+.ytd {
+  font-weight: 600;
+  border-left: 1px solid var(--line)
+}

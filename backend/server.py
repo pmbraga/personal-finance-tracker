@@ -1,11 +1,11 @@
 """
-server.py - the web app: a small API plus the screen (ui/index.html).
+server.py - the web app: a small API plus the screen (frontend/index.html and its pages).
 
     python backend/server.py          then open  http://127.0.0.1:8000
                                       (also starts the Analysis page, a Streamlit app, on port 8501;
                                       add --no-analysis to skip it)
-    python backend/server.py --dev    same, but the page refreshes itself when you save
-                                      frontend/index.html, and the server restarts when you
+    python backend/server.py --dev    same, but the page refreshes itself when you save a
+                                      file of the UI, and the server restarts when you
                                       save a .py file (for when you are editing the app)
 
 It only listens on your own computer (127.0.0.1), so nobody else can see your data.
@@ -61,9 +61,10 @@ from balance_sheet import SHEET_FILE
 from categorise import (BANK_MAP_FILE, CATEGORIES_FILE, DB_FILE, PROJECT_ROOT, RULES_FILE,
                         clean_merchant, ensure_schema, find_category, load_categories, set_manual)
 
-UI_FILE = PROJECT_ROOT / "frontend" / "index.html"
+UI_FILE = PROJECT_ROOT / "frontend" / "index.html"   # the page; app.js, shared/ and pages/ sit next to it
+UI_TYPES = (".html", ".js", ".css")   # the only files served from frontend/ (not analysis_app.py or notebooks)
 ANALYSIS_APP = PROJECT_ROOT / "frontend" / "analysis_app.py"
-ANALYSIS_PORT = 8501             # must match ANALYSIS_PORT in frontend/index.html
+ANALYSIS_PORT = 8501             # must match ANALYSIS_PORT in frontend/pages/analysis/analysis.js
 UNCATEGORISED = "__none__"       # filter value meaning "no category yet"
 SORTS = {"date_desc": "date DESC, rowid DESC", "date_asc": "date ASC, rowid ASC",
          "amount_asc": "amount_pence ASC",       # biggest spending first
@@ -171,8 +172,9 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
 
     if dev:
         @app.get("/api/dev/version")
-        def dev_version():       # changes when index.html is saved or the server restarts
-            return {"version": f"{UI_FILE.stat().st_mtime_ns}-{started}"}
+        def dev_version():       # changes when a UI file is saved or the server restarts
+            newest = max(f.stat().st_mtime_ns for f in UI_FILE.parent.rglob("*") if f.suffix in UI_TYPES)
+            return {"version": f"{newest}-{started}"}
 
     @app.get("/api/meta")
     def meta():
@@ -407,6 +409,15 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
             except ValueError as e:
                 raise HTTPException(422, str(e))
             return {"targets": metrics.targets(con)}
+
+    # Last, so it never shadows an API route: app.js and the files under shared/ and pages/
+    @app.get("/{path:path}")
+    def ui_file(path: str):
+        root = UI_FILE.parent.resolve()
+        file = (root / path).resolve()
+        if file.suffix not in UI_TYPES or not file.is_relative_to(root) or not file.is_file():
+            raise HTTPException(404, "Not found")
+        return FileResponse(file, headers={"Cache-Control": "no-cache"})   # always check for a newer copy
 
     return app
 

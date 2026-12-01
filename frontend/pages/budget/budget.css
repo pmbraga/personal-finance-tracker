@@ -1,0 +1,22 @@
+/* Budget tab */
+
+#budget .wrap {
+  display: inline-block;
+  max-width: 100%
+}
+
+#budgetTable {
+  width: auto
+}
+
+#budgetTable th:first-child {
+  min-width: 200px
+}
+
+#budgetTable td {
+  min-width: 150px
+}
+
+#budgetTable td.derived {
+  color: var(--muted)
+}

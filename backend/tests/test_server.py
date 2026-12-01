@@ -70,7 +70,17 @@ def test_meta(pnl_client):
 
 def test_home_page_is_served(pnl_client):
     r = pnl_client.get("/")
-    assert r.status_code == 200 and "<title>Finance" in r.text
+    assert r.status_code == 200 and "<title>Materiality" in r.text and 'src="app.js"' in r.text
+
+
+def test_ui_files_are_served_but_nothing_else(pnl_client):
+    for path in ["/app.js", "/shared/util.js", "/shared/base.css", "/pages/pnl/pnl.js", "/pages/pnl/pnl.html"]:
+        r = pnl_client.get(path)
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-cache", path
+    assert "javascript" in pnl_client.get("/app.js").headers["content-type"]       # needed for ES modules
+    for path in ["/analysis_app.py", "/pages/nope.js", "/../backend/server.py", "/%2e%2e/backend/server.py"]:
+        assert pnl_client.get(path).status_code == 404, path
+    assert pnl_client.get("/api/nope").status_code == 404
 
 
 def test_missing_database_gives_503(tmp_path):
@@ -226,6 +236,14 @@ def test_dev_mode_adds_reload_script_and_reports_file_changes(tmp_path, monkeypa
     page.write_text("<html><body>edited</body></html>")
     ns = page.stat().st_mtime_ns + 5_000_000_000                         # force a visibly newer timestamp
     os.utime(page, ns=(ns, ns))
+    assert c.get("/api/dev/version").json()["version"] != before
+    script = tmp_path / "pages" / "x.js"                                  # a page's script counts too
+    script.parent.mkdir()
+    script.write_text("// x")
+    os.utime(script, ns=(ns, ns))
+    before = c.get("/api/dev/version").json()["version"]
+    ns += 5_000_000_000
+    os.utime(script, ns=(ns, ns))
     assert c.get("/api/dev/version").json()["version"] != before
 
 

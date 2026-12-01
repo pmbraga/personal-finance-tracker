@@ -1,0 +1,20 @@
+<div class="bar">
+  <label>Year <select id="dashYear"></select></label>
+  <label>Through <select id="dashThrough"></select></label>
+  <span style="color:var(--muted)">Totals and averages cover January to the selected month. Expected amounts are
+    per month; click one to edit.</span>
+</div>
+<div class="tiles" id="tiles"></div>
+<div class="dash">
+  <div class="cards" id="dashTables"></div>
+  <aside class="notes">
+    <div class="bar">
+      <select id="noteSelect"></select>
+      <button id="noteNew">New</button>
+      <button id="noteDelete">Delete</button>
+    </div>
+    <input id="noteTitle" placeholder="Title" disabled>
+    <textarea id="noteBody" placeholder="Write a note…" disabled></textarea>
+    <div id="noteMeta" class="note" style="margin:0"></div>
+  </aside>
+</div>

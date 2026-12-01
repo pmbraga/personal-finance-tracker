@@ -1,0 +1,25 @@
+/* Balance Sheet tab: subsection headings, holdings under a parent line, quantity / memo sub-rows */
+
+tr.subhead th {
+  font-weight: 600;
+  padding-top: 12px
+}
+
+tr.child th {
+  padding-left: 44px;
+  font-weight: 400
+}
+
+tr.sub th,
+tr.sub td {
+  color: var(--muted);
+  font-size: 12px;
+  font-style: italic;
+  border-bottom: none
+}
+
+tr.sub th {
+  padding-left: 44px;
+  text-align: right;
+  padding-right: 16px
+}

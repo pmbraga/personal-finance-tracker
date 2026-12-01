@@ -346,8 +346,8 @@ spending negative, income positive.
 python backend/server.py --dev
 ```
 
-The page reloads when `frontend/index.html` is saved and the server restarts when a
-Python file changes.
+The page reloads when any UI file (`.html`, `.js`, `.css` under `frontend/`) is saved and
+the server restarts when a Python file changes.
 
 ---
 
@@ -401,7 +401,10 @@ backend/
   tests/                          API tests on a synthetic database
 config.example/                   starter schema, categories, rules, bank map
 config/                           your copy of the above (git-ignored)
-frontend/index.html               the UI, no build step
+frontend/index.html               the UI shell: header and one section per tab, no build step
+frontend/app.js                   loads each page into its tab, tab switching, header buttons
+frontend/shared/                  styles and helpers used by several pages
+frontend/pages/<page>/            one folder per tab: <page>.html, <page>.js, <page>.css
 frontend/analysis_app.py          the Analysis tab (Streamlit)
 .streamlit/config.toml            Streamlit settings: light/dark themes, reload on save
 data.example/                     folder layout and an example statement

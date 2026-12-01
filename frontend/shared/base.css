@@ -1,0 +1,297 @@
+/* Shared by every page: colours (light and dark), the header, controls, tables and the rows
+   used by the P&L, Balance Sheet, Budget and Dashboard sheets. Page-only styles live next to
+   each page in pages/<page>/<page>.css. */
+
+:root {
+  --bg: #fff;
+  --fg: #1c1c1e;
+  --muted: #6b7280;
+  --line: #e5e7eb;
+  --head: #f3f4f6;
+  --sub: #f9fafb;
+  --accent: #2563eb;
+  --neg: #b91c1c;
+  --pos: #15803d;
+  --warn: #fef3c7;
+  --rule-bg: #dcfce7;
+  --rule-fg: #166534;
+  --tr-bg: #e0e7ff;
+  --tr-fg: #3730a3;
+  --bank-bg: #fef9c3;
+  --bank-fg: #854d0e
+}
+
+@media (prefers-color-scheme:dark) {
+  :root {
+    --bg: #111318;
+    --fg: #e5e7eb;
+    --muted: #9ca3af;
+    --line: #2a2f3a;
+    --head: #1b1f27;
+    --sub: #161a21;
+    --accent: #60a5fa;
+    --neg: #f87171;
+    --pos: #4ade80;
+    --warn: #3b3320;
+    --rule-bg: #14301f;
+    --rule-fg: #86efac;
+    --tr-bg: #1e2246;
+    --tr-fg: #a5b4fc;
+    --bank-bg: #3a3214;
+    --bank-fg: #fde68a
+  }
+}
+
+* {
+  box-sizing: border-box
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.45 system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased
+}
+
+header {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap
+}
+
+h1 {
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  margin: 0 8px 0 0
+}
+
+nav {
+  display: flex;
+  gap: 4px
+}
+
+button,
+select,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 9px
+}
+
+button {
+  cursor: pointer
+}
+
+button.tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff
+}
+
+.status {
+  margin-left: auto;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--muted)
+}
+
+main {
+  padding: 20px 24px 32px
+}
+
+.bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 14px
+}
+
+.wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%
+}
+
+th,
+td {
+  padding: 6px 12px;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+  text-align: left
+}
+
+thead th {
+  background: var(--head);
+  position: sticky;
+  top: 0
+}
+
+.n {
+  text-align: right;
+  font-variant-numeric: tabular-nums
+}
+
+.neg {
+  color: var(--neg)
+}
+
+.pos {
+  color: var(--pos)
+}
+
+table.sheet th:first-child {
+  position: sticky;
+  left: 0;
+  background: var(--bg);
+  min-width: 210px
+}
+
+table.sheet thead th:first-child,
+table.sheet tr.group th:first-child {
+  background: var(--head)
+}
+
+table.sheet thead small {
+  display: block;
+  font-weight: 400;
+  color: var(--muted)
+}
+
+tr.group th,
+tr.group td {
+  background: var(--head);
+  font-weight: 600;
+  cursor: pointer
+}
+
+tr.cat th {
+  padding-left: 28px;
+  font-weight: 400
+}
+
+button.arch {
+  float: right;
+  margin-left: 12px;
+  padding: 0 6px;
+  font-size: 11px;
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  visibility: hidden
+}
+
+tr:hover button.arch,
+button.arch:focus-visible {
+  visibility: visible
+}
+
+tr.archived th,
+tr.archived td {
+  opacity: .5
+}
+
+table.hide-archived tr.archived {
+  display: none
+}
+
+tr.subtotal th,
+tr.subtotal td {
+  font-weight: 600;
+  border-top: 1px solid var(--fg)
+}
+
+td.edit {
+  cursor: text;
+  min-width: 86px
+}
+
+td.edit:hover {
+  background: var(--sub);
+  box-shadow: inset 0 0 0 1px var(--line)
+}
+
+td.edit input {
+  width: 100%;
+  min-width: 80px;
+  text-align: right;
+  padding: 1px 4px;
+  border-radius: 4px;
+  border-color: var(--accent)
+}
+
+.note {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 10px
+}
+
+tr.total th,
+tr.total td {
+  font-weight: 700;
+  border-top: 2px solid var(--fg)
+}
+
+tr.warn th,
+tr.warn td {
+  background: var(--warn);
+  cursor: pointer
+}
+
+tr.memo th,
+tr.memo td {
+  color: var(--muted);
+  font-size: 12px
+}
+
+button.tab:disabled {
+  opacity: .45;
+  cursor: not-allowed
+}
+
+.badge {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: var(--head);
+  color: var(--muted)
+}
+
+#toast {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--fg);
+  color: var(--bg);
+  padding: 8px 14px;
+  border-radius: 8px;
+  opacity: 0;
+  transition: opacity .2s;
+  pointer-events: none
+}
+
+#toast.show {
+  opacity: .95
+}
+
+.err {
+  color: var(--neg);
+  padding: 20px
+}
