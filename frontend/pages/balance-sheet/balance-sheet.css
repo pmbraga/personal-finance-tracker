@@ -23,3 +23,19 @@ tr.sub th {
   text-align: right;
   padding-right: 16px
 }
+
+/* entries for lines no longer in balance_sheet.json, with Move / Delete */
+table.orphans {
+  width: auto;
+  margin-top: 6px
+}
+
+table.orphans th,
+table.orphans td {
+  border-bottom: none;
+  padding: 4px 12px 4px 0
+}
+
+table.orphans td.when {
+  color: var(--muted)
+}

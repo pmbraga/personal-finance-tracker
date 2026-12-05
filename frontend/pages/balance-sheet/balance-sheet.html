@@ -7,4 +7,9 @@
 <div class="wrap">
   <table id="bsTable" class="sheet"></table>
 </div>
-<p id="bsNote" class="note" hidden></p>
+<div id="bsOrphans" hidden>
+  <p class="note">These names have balances but are no longer lines in balance_sheet.json (renamed or removed),
+    so they count in no total. Move them to the line they were renamed to, or delete them. The database is backed
+    up first.</p>
+  <table class="orphans"><tbody></tbody></table>
+</div>

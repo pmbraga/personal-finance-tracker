@@ -1,9 +1,10 @@
 /* Balance Sheet tab: month-end balances per line, entered by clicking a cell.
    The lines come from config/balance_sheet.json. */
-import { $, esc, MONTHS, money, api, toast, JSON_H, toggleGroup } from '../../shared/util.js';
+import { $, esc, MONTHS, money, monthName, api, toast, JSON_H, toggleGroup } from '../../shared/util.js';
 import { archBtn, syncArchived, toggleArchived } from '../../shared/archived.js';
 
 let bsYear, bsData = null, bsRows = {};      // bsRows: item name -> its row in bsData (for editing)
+let deleteArmed = null;                       // the orphan whose Delete was clicked once, waiting for the confirm
 export const currentYear = () => bsYear;
 
 const qty = v => v == null ? '' : Number(v).toLocaleString('en-GB', { maximumFractionDigits: 8 });
@@ -55,11 +56,41 @@ function render(d) {
   h += bsTr('memo', 'Change from previous month', d.change);
   $('#bsTable').innerHTML = h + '</tbody>';
   syncArchived('#bsTable', '#bsShowArch');
-  const note = $('#bsNote');
-  note.hidden = !d.orphans.length;
-  note.textContent = d.orphans.length ? `Entries exist for lines no longer in balance_sheet.json: ${d.orphans.join(', ')}` : '';
+  renderOrphans(d.orphans);
   $('#bsYear').innerHTML = d.years.map(y => `<option${y === d.year ? ' selected' : ''}>${y}</option>`).join('');
   bsYear = d.year;
+}
+
+// Names with entries that are no longer lines in balance_sheet.json: move them to a line, or delete them
+function renderOrphans(orphans) {
+  $('#bsOrphans').hidden = !orphans.length;
+  const lines = Object.keys(bsRows);           // every line that holds values, in sheet order
+  $('#bsOrphans tbody').innerHTML = orphans.map(o => {
+    // guess the new name: a line containing the old one ("Cash ISA" -> "T212 Cash ISA")
+    const guess = lines.find(l => l.toLowerCase().includes(o.item.toLowerCase()));
+    const options = `<option value="">Move to…</option>` +
+      lines.map(l => `<option${l === guess ? ' selected' : ''}>${esc(l)}</option>`).join('');
+    const when = o.first === o.last ? monthName(o.first) : `${monthName(o.first)} – ${monthName(o.last)}`;
+    return `<tr data-item="${esc(o.item)}"><th>${esc(o.item)}</th>
+      <td class="when">${o.entries} month${o.entries > 1 ? 's' : ''}, ${when}</td>
+      <td><select>${options}</select> <button data-act="move">Move</button> <button data-act="delete">Delete</button></td></tr>`;
+  }).join('');
+}
+
+async function orphanAction(btn) {
+  const row = btn.closest('tr'), item = row.dataset.item, act = btn.dataset.act, to = row.querySelector('select').value;
+  if (act === 'move' && !to) return alert('Choose the line to move these entries to');
+  if (act === 'delete' && deleteArmed !== item) {             // two clicks within 3 seconds, no dialog
+    deleteArmed = item; btn.textContent = 'Confirm delete';
+    setTimeout(() => { if (deleteArmed === item) { deleteArmed = null; btn.textContent = 'Delete'; } }, 3000);
+    return;
+  }
+  deleteArmed = null;
+  try {
+    const d = await api('/api/orphans/' + act, { method: 'POST', headers: JSON_H, body: JSON.stringify({ item, to: to || null, year: bsYear }) });
+    render(d);
+    toast(`${d.message}. Backup: ${d.backup}`);
+  } catch (e) { alert(e.message); }
 }
 
 export async function load() { render(await api('/api/balance_sheet' + (bsYear ? '?year=' + bsYear : ''))); }
@@ -109,5 +140,9 @@ export function setup() {
     if (td) editCell(td);
   });
   $('#bsShowArch').onchange = () => syncArchived('#bsTable', '#bsShowArch');
+  $('#bsOrphans').addEventListener('click', e => {
+    const btn = e.target.closest('button[data-act]');
+    if (btn) orphanAction(btn);
+  });
   $('#bsYear').onchange = () => { bsYear = +$('#bsYear').value; load().catch(e => alert(e.message)); };
 }

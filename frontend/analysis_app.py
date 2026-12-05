@@ -25,6 +25,7 @@ from streamlit_echarts import JsCode, st_echarts
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 import analysis  # noqa: E402
+from metrics import month_range  # noqa: E402
 
 DB_FILE = Path(os.environ.get("FINANCE_DB", ROOT / "data" / "database" / "transaction_db.db"))
 CONFIG_DIR = Path(os.environ.get("FINANCE_CONFIG", ROOT / "config"))
@@ -79,6 +80,11 @@ def load_by_group(start, end):
 def load_trend(category, start, end, window):
     with closing(analysis.connect(DB_FILE)) as con:
         return analysis.category_trend(con, groups, category, start, end, window)
+
+@st.cache_data(ttl=15)
+def load_month_by_category(month):
+    with closing(analysis.connect(DB_FILE)) as con:
+        return analysis.month_by_category(con, groups, month)
 
 @st.cache_data(ttl=15)
 def load_balances():
@@ -151,49 +157,107 @@ c5, c6 = st.columns(2)
 # 1. Monthly spending by group, with income as a line
 # ---------------------------------------------------------------------------
 with c5:
+
     st.subheader("Monthly spending by group")
+
+    spending_bar_selector = st.selectbox("Choose a dataset", options=["Combined Categories", "Individual Categories"])
     order = [g for g in GROUP_ORDER if g in set(spend.group)] + sorted(set(spend.group) - set(GROUP_ORDER))
     group_colour = {g: colours["series"][i % 8] for i, g in enumerate(order)}   # each group keeps its colour on the page
-    fig = go.Figure()
-    for group in order:
-        rows = spend[spend.group == group]
-        fig.add_bar(x=[label(m) for m in rows.month], y=rows.amount, name=group,
-                    marker=dict(color=group_colour[group], line=dict(color=colours["surface"], width=2)),
-                    hovertemplate="£%{y:,.2f}")
-    fig.add_scatter(x=[label(m) for m in income.month], y=income.amount, name="Income", mode="lines+markers",
-                    line=dict(color=colours["ink"], width=2), marker=dict(size=8, color=colours["ink"]),
-                    hovertemplate="£%{y:,.2f}")
-    fig.update_layout(barmode="stack")
-    st.plotly_chart(style(fig, 420), use_container_width=True, config={"displayModeBar": False})
 
-    with st.expander("Show the numbers"):
-        table = by_group.pivot_table(index="month", columns="group", values="amount", aggfunc="sum")
-        table = table[[g for g in order + ["Income"] if g in table.columns]]
-        table.index = table.index.map(label)
-        st.dataframe(table, use_container_width=True, column_config={c: st.column_config.NumberColumn(format="£%.2f") for c in table.columns})
+    if spending_bar_selector == "Combined Categories":
 
+        fig = go.Figure()
+        for group in order:
+            rows = spend[spend.group == group]
+            fig.add_bar(x=[label(m) for m in rows.month], y=rows.amount, name=group,
+                        marker=dict(color=group_colour[group], line=dict(color=colours["surface"], width=2)),
+                        hovertemplate="£%{y:,.2f}")
+        fig.add_scatter(x=[label(m) for m in income.month], y=income.amount, name="Income", mode="lines+markers",
+                        line=dict(color=colours["ink"], width=2), marker=dict(size=8, color=colours["ink"]),
+                        hovertemplate="£%{y:,.2f}")
+        fig.update_layout(barmode="stack")
+        st.plotly_chart(style(fig, 420), use_container_width=True, config={"displayModeBar": False})
+
+        with st.expander("Show the numbers"):
+            table = by_group.pivot_table(index="month", columns="group", values="amount", aggfunc="sum")
+            table = table[[g for g in order + ["Income"] if g in table.columns]]
+            table.index = table.index.map(label)
+            st.dataframe(table, use_container_width=True, column_config={c: st.column_config.NumberColumn(format="£%.2f") for c in table.columns})
+
+    else:
+        choices = [(g, c) for g in groups for c in groups[g]]
+        left, right = st.columns([2, 1])
+        group_name, category = left.selectbox("Category", choices, format_func=lambda gc: f"{gc[1]}  ·  {gc[0]}",
+                                            index=next((i for i, gc in enumerate(choices) if gc[0] == "Food"), 0))
+        window = right.slider("Rolling average (months)", 1, 12, 3)
+
+        trend = load_trend(category, start, end, window)
+        fig = go.Figure()
+        fig.add_bar(x=[label(m) for m in trend.month], y=trend.amount, name=category,
+                    marker=dict(color=group_colour.get(group_name, colours["series"][0])), hovertemplate="£%{y:,.2f}")
+        fig.add_scatter(x=[label(m) for m in trend.month], y=trend["rolling"], name=f"{window}-month average",
+                        mode="lines", line=dict(color=colours["ink"], width=2), hovertemplate="£%{y:,.2f}")
+        st.plotly_chart(style(fig, 340), use_container_width=True, config={"displayModeBar": False})
+
+        with st.expander("Show the numbers"):
+            st.dataframe(trend.assign(month=trend.month.map(label)), hide_index=True, use_container_width=True)
 
 # ---------------------------------------------------------------------------
-# 2. One category over time, with a rolling average
+# 2. Where one month's spending went: total -> groups -> categories
 # ---------------------------------------------------------------------------
 with c6:
-    st.subheader("Category trend")
-    choices = [(g, c) for g in groups for c in groups[g]]
-    left, right = st.columns([2, 1])
-    group_name, category = left.selectbox("Category", choices, format_func=lambda gc: f"{gc[1]}  ·  {gc[0]}",
-                                        index=next((i for i, gc in enumerate(choices) if gc[0] == "Food"), 0))
-    window = right.slider("Rolling average (months)", 1, 12, 3)
+    st.subheader("Where the spending went")
 
-    trend = load_trend(category, start, end, window)
-    fig = go.Figure()
-    fig.add_bar(x=[label(m) for m in trend.month], y=trend.amount, name=category,
-                marker=dict(color=group_colour.get(group_name, colours["series"][0])), hovertemplate="£%{y:,.2f}")
-    fig.add_scatter(x=[label(m) for m in trend.month], y=trend["rolling"], name=f"{window}-month average",
-                    mode="lines", line=dict(color=colours["ink"], width=2), hovertemplate="£%{y:,.2f}")
-    st.plotly_chart(style(fig, 340), use_container_width=True, config={"displayModeBar": False})
+    period = month_range(start, end)
+    flow_month = st.selectbox("Month", options=list(reversed(period)), format_func=label)
+    flows = load_month_by_category(flow_month)
+    spent = flows[(flows.kind == "expense") & (flows.amount > 0)]     # refunds that net a category negative are left out
+    total_spent = spent.amount.sum()
 
-    with st.expander("Show the numbers"):
-        st.dataframe(trend.assign(month=trend.month.map(label)), hide_index=True, use_container_width=True)
+    if spent.empty:
+        st.info(f"No categorised spending in {label(flow_month)}.")
+    else:
+        def rgba(hex_colour, alpha):
+            r, g, b = (int(hex_colour[i:i + 2], 16) for i in (1, 3, 5))
+            return f"rgba({r},{g},{b},{alpha})"
+
+        group_totals = spent.groupby("group").amount.sum()
+        flow_groups = [g for g in order if g in group_totals.index] + sorted(set(group_totals.index) - set(order))
+
+        nodes, node_colours = [], []
+        def node(name, colour):
+            nodes.append(name)
+            node_colours.append(colour)
+            return len(nodes) - 1
+
+        total = node(f"Spending  £{total_spent:,.0f}", colours["muted"])
+
+        link_source, link_target, link_value, link_colour = [], [], [], []
+        def link(a, b, value, colour):
+            link_source.append(a)
+            link_target.append(b)
+            link_value.append(value)
+            link_colour.append(rgba(colour, 0.35))
+
+        # Left: total spending. Middle: each group. Right: its categories.
+        for group in flow_groups:
+            colour = group_colour.get(group, colours["series"][0])
+            g = node(f"{group}  £{group_totals[group]:,.0f}", colour)
+            link(total, g, group_totals[group], colour)
+            for _, row in spent[spent.group == group].sort_values("amount", ascending=False).iterrows():
+                link(g, node(f"{row.category}  £{row.amount:,.0f}", colour), row.amount, colour)
+
+        fig = go.Figure(go.Sankey(
+            arrangement="snap", valueformat=",.2f",
+            node=dict(label=nodes, color=node_colours, pad=12, thickness=14, line=dict(width=0),
+                      hovertemplate="%{label}<extra></extra>"),
+            link=dict(source=link_source, target=link_target, value=link_value, color=link_colour,
+                      hovertemplate="%{source.label} → %{target.label}<br>£%{value:,.2f}<extra></extra>"),
+        ))
+        st.plotly_chart(style(fig, max(420, 22 * len(spent) + 60)), use_container_width=True,
+                        config={"displayModeBar": False})
+        st.caption(f"{label(flow_month)}: £{total_spent:,.2f} spent.")
+
 
 # ---------------------------------------------------------------------------
 # BALANCE SHEET
