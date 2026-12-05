@@ -139,7 +139,7 @@ def _balance_sheet(ws, data):
     w.row("Change from previous month", data["change"], "muted")
     if data["orphans"]:
         w.blank()
-        w.row("Entries for lines no longer in balance_sheet.json: " + ", ".join(data["orphans"]), style="muted")
+        w.row("Entries for lines no longer in balance_sheet.json: " + ", ".join(o["item"] for o in data["orphans"]), style="muted")
 
 
 def build_workbook(con, groups, categories, sheet, year):

@@ -21,6 +21,7 @@ WHAT THE API OFFERS (the screen uses these; you can also open them in a browser)
     GET   /api/balance_sheet?year=   the balance sheet, as numbers (layout from balance_sheet.json)
     PUT   /api/balances/{item}/{month}   set (or clear) one balance-sheet cell
     PUT   /api/archived/{tab}        hide or show a P&L or Balance Sheet row (tab: pnl, balance_sheet)
+    POST  /api/orphans/{action}      move (to a renamed line) or delete the entries of an old line
     GET   /api/dashboard?year=&through=  totals and averages Jan..through, budgets, savings, notes
     PUT   /api/budgets/{category}    expected monthly amount for a Bills category (null clears)
     GET/POST /api/notes, GET/PUT/DELETE /api/notes/{id}   dated notes with a title
@@ -58,6 +59,7 @@ import metrics
 from io import BytesIO
 from archived import ARCHIVED_FILE
 from balance_sheet import SHEET_FILE
+from import_lablels import backup_database
 from categorise import (BANK_MAP_FILE, CATEGORIES_FILE, DB_FILE, PROJECT_ROOT, RULES_FILE,
                         clean_merchant, ensure_schema, find_category, load_categories, set_manual)
 
@@ -90,6 +92,12 @@ class BalanceUpdate(BaseModel):
     value_pence: Optional[int] = None    # null = clear the cell
     quantity: Optional[float] = None     # e.g. number of shares
     memo_amount: Optional[float] = None  # amount in the item's memo currency
+
+
+class OrphanAction(BaseModel):
+    item: str                            # a name with balance entries that is no longer in balance_sheet.json
+    to: Optional[str] = None             # move only: the line that takes over its entries
+    year: Optional[int] = None           # the year on screen, sent back redrawn
 
 
 class ArchiveUpdate(BaseModel):
@@ -308,6 +316,30 @@ def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULE
                 balance_sheet.set_balance(con, layout, item, month, body.value_pence,
                                           body.quantity, body.memo_amount)
             return sheet_for(con, layout, int(month[:4]))
+
+    @app.post("/api/orphans/{action}")
+    def orphan_action(action: str, body: OrphanAction):
+        """Move an old line's entries to the line it was renamed to, or delete them. Backs up first."""
+        if action not in ("move", "delete"):
+            raise HTTPException(404, "action must be 'move' or 'delete'")
+        if action == "move" and not body.to:
+            raise HTTPException(422, "say which line to move the entries to")
+        layout = sheet_layout()
+        with db() as con:
+            try:
+                balance_sheet.check_orphan_action(con, layout, body.item, body.to if action == "move" else None)
+            except ValueError as e:
+                raise HTTPException(422, str(e))
+            backup = backup_database(db_file)
+            if action == "move":
+                moved, left = balance_sheet.move_orphan(con, layout, body.item, body.to)
+                message = f"Moved {moved} month(s) from '{body.item}' to '{body.to}'"
+                if left:
+                    message += f". {left} month(s) '{body.to}' already had were left under the old name"
+            else:
+                message = f"Deleted {balance_sheet.delete_orphan(con, layout, body.item)} entries for '{body.item}'"
+            return {**sheet_for(con, layout, body.year or balance_sheet.default_year(con)),
+                    "message": message, "backup": backup.name}
 
     @app.put("/api/archived/{tab}")
     def put_archived(tab: str, body: ArchiveUpdate):

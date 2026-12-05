@@ -214,7 +214,11 @@ def count_matches_if_flipped(rows, by_amount, used, days):
 def backup_database(db_file):
     folder = Path(db_file).parent / "backups"
     folder.mkdir(exist_ok=True)
-    target = folder / f"{Path(db_file).stem}-{datetime.now():%Y%m%d-%H%M%S}.db"
+    base = f"{Path(db_file).stem}-{datetime.now():%Y%m%d-%H%M%S}"
+    target, n = folder / f"{base}.db", 1
+    while target.exists():               # two backups in the same second must not overwrite each other
+        n += 1
+        target = folder / f"{base}-{n}.db"
     source, copy = sqlite3.connect(db_file), sqlite3.connect(target)
     with copy:
         source.backup(copy)

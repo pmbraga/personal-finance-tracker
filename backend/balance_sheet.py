@@ -147,6 +147,51 @@ def delete_balance(con, item, month):
 
 
 # ---------------------------------------------------------------------------
+# Orphans: entries for a line that was renamed or removed in balance_sheet.json
+# ---------------------------------------------------------------------------
+def orphans(con, sheet):
+    """One entry per old name: {"item", "entries", "first", "last"} (months as YYYY-MM)."""
+    return [{"item": i, "entries": n, "first": first, "last": last} for i, n, first, last in con.execute(
+        "SELECT item, COUNT(*), MIN(month), MAX(month) FROM balances GROUP BY item ORDER BY item")
+        if i not in sheet["leaves"]]
+
+
+def check_orphan_action(con, sheet, old, new=None):
+    """Raise ValueError unless `old` is an orphan with entries and, when moving, `new` can take them.
+    Values move as stored (liabilities negative), so the new line must be on the same side."""
+    if old in sheet["leaves"]:
+        raise ValueError(f"'{old}' is still a line in balance_sheet.json")
+    signs = con.execute("SELECT MIN(value_pence), MAX(value_pence) FROM balances WHERE item = ?", (old,)).fetchone()
+    if signs[0] is None:
+        raise ValueError(f"There are no entries for '{old}'")
+    if new is None:
+        return
+    if new not in sheet["leaves"]:
+        raise ValueError(f"'{new}' is not a line item in balance_sheet.json")
+    liability = sheet["leaves"][new]["side"] == "liabilities"
+    if (liability and signs[1] > 0) or (not liability and signs[1] < 0):    # all negative = it was a liability
+        raise ValueError(f"'{old}' looks like it was on the other side of the sheet from '{new}'")
+
+
+def move_orphan(con, sheet, old, new):
+    """Give an old line's entries to `new` (after a rename). Months `new` already has a value for
+    are left under the old name. Returns (moved, left)."""
+    check_orphan_action(con, sheet, old, new)
+    with con:
+        moved = con.execute("UPDATE balances SET item = ? WHERE item = ? AND month NOT IN "
+                            "(SELECT month FROM balances WHERE item = ?)", (new, old, new)).rowcount
+    left = con.execute("SELECT COUNT(*) FROM balances WHERE item = ?", (old,)).fetchone()[0]
+    return moved, left
+
+
+def delete_orphan(con, sheet, old):
+    """Delete every entry of an old line. Returns how many were deleted."""
+    check_orphan_action(con, sheet, old)
+    with con:
+        return con.execute("DELETE FROM balances WHERE item = ?", (old,)).rowcount
+
+
+# ---------------------------------------------------------------------------
 # The sheet for one year, as numbers
 # ---------------------------------------------------------------------------
 def _add(lines):
@@ -217,9 +262,7 @@ def build_sheet(con, sheet, year, today=None):
     change = [None if n is None or p is None else n - p for n, p in zip(net, previous)]
 
     years = {int(y) for (y,) in con.execute("SELECT DISTINCT substr(month, 1, 4) FROM balances")}
-    orphans = [i for (i,) in con.execute("SELECT DISTINCT item FROM balances ORDER BY 1")
-               if i not in sheet["leaves"]]
     return {"year": year, "years": sorted(years | {year, today.year}, reverse=True),
             "as_of": [first_business_day(year, m).isoformat() for m in range(1, 13)],
             "assets": sides["assets"], "liabilities": sides["liabilities"],
-            "net": net, "change": change, "orphans": orphans}
+            "net": net, "change": change, "orphans": orphans(con, sheet)}
