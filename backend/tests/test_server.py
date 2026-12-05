@@ -334,6 +334,31 @@ def test_broken_layout_gives_503(tmp_path):
     assert r.status_code == 503 and "more than once" in r.json()["detail"]
 
 
+# ---------- orphans ----------
+
+def test_orphan_move_and_delete_back_up_first(tmp_path):
+    paths = setup(tmp_path, [])
+    c = client_for(paths)
+    put(c, "Bank", "2026-01", value_pence=500)
+    put(c, "Loan", "2026-01", value_pence=70)
+    renamed = json.loads(json.dumps(SHEET).replace('"Bank"', '"Main bank"').replace('"Loan"', '"Mortgage"'))
+    paths["sheet"].write_text(json.dumps(renamed))
+    assert [o["item"] for o in c.get("/api/balance_sheet?year=2026").json()["orphans"]] == ["Bank", "Loan"]
+
+    assert c.post("/api/orphans/move", json={"item": "Bank", "to": "Mortgage"}).status_code == 422   # other side
+    assert c.post("/api/orphans/move", json={"item": "Bank"}).status_code == 422                     # no target
+    assert c.post("/api/orphans/delete", json={"item": "Main bank"}).status_code == 422              # not an orphan
+    assert c.post("/api/orphans/rename", json={"item": "Bank"}).status_code == 404
+    assert not (tmp_path / "backups").exists()                     # nothing changed, so no backup either
+
+    r = c.post("/api/orphans/move", json={"item": "Bank", "to": "Main bank", "year": 2026}).json()
+    assert r["assets"]["months"][0] == 500 and [o["item"] for o in r["orphans"]] == ["Loan"]
+    assert "Moved 1 month" in r["message"] and (tmp_path / "backups" / r["backup"]).exists()
+    r = c.post("/api/orphans/delete", json={"item": "Loan", "year": 2026}).json()
+    assert r["orphans"] == [] and r["liabilities"]["months"][0] is None
+    assert len(list((tmp_path / "backups").glob("*.db"))) == 2
+
+
 # ---------- archived rows ----------
 
 def archive(client, tab, name, on=True):

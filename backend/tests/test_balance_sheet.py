@@ -5,8 +5,8 @@ from datetime import date
 
 import pytest
 
-from balance_sheet import (build_sheet, default_year, delete_balance, first_business_day, load_sheet,
-                           ensure_table, set_balance)
+from balance_sheet import (build_sheet, default_year, delete_balance, delete_orphan, first_business_day,
+                           load_sheet, ensure_table, move_orphan, set_balance)
 
 LAYOUT = {
     "assets": {
@@ -141,7 +141,7 @@ def test_totals_net_and_change(tmp_path, con):
     assert d["liabilities"]["months"][:2] == [4000, 3000]
     assert d["net"][:3] == [23000, 10000, None]                  # orphan "Gone" is ignored
     assert d["change"][:3] == [23000 - 6000, 10000 - 23000, None]
-    assert d["orphans"] == ["Gone"]
+    assert d["orphans"] == [{"item": "Gone", "entries": 1, "first": "2026-02", "last": "2026-02"}]
     assert d["years"] == [2026, 2025]
     assert d["as_of"][7] == "2026-08-03"
 
@@ -169,3 +169,41 @@ def test_default_year_with_no_entries_or_entries_ahead(tmp_path, con):
     assert default_year(con, today=date(2026, 5, 1)) == 2026
     set_balance(con, sheet_for(tmp_path), "Bank A", "2028-01", 1)
     assert default_year(con, today=date(2026, 5, 1)) == 2028
+
+
+# ---------- orphans: entries for renamed or removed lines ----------
+
+def rename(tmp_path, con, old, new):
+    """Store entries under `old`, then return the layout with that line renamed to `new`."""
+    set_balance(con, sheet_for(tmp_path), old, "2026-01", 100)
+    set_balance(con, sheet_for(tmp_path), old, "2026-02", 200)
+    return sheet_for(tmp_path, json.loads(json.dumps(LAYOUT).replace(f'"{old}"', f'"{new}"')))
+
+
+def test_move_orphan_after_a_rename(tmp_path, con):
+    s = rename(tmp_path, con, "Cash ISA", "T212 Cash ISA")
+    set_balance(con, s, "T212 Cash ISA", "2026-02", 999)            # already entered under the new name
+    assert move_orphan(con, s, "Cash ISA", "T212 Cash ISA") == (1, 1)  # Jan moved, Feb left alone
+    d = build_sheet(con, s, 2026, today=date(2026, 3, 1))
+    assert d["assets"]["sections"][0]["subsections"][1]["rows"][0]["months"][:2] == [100, 999]
+    assert d["orphans"] == [{"item": "Cash ISA", "entries": 1, "first": "2026-02", "last": "2026-02"}]
+    assert delete_orphan(con, s, "Cash ISA") == 1
+    assert build_sheet(con, s, 2026, today=date(2026, 3, 1))["orphans"] == []
+
+
+def test_liabilities_move_with_their_sign(tmp_path, con):
+    s = rename(tmp_path, con, "Loan", "Car loan")
+    move_orphan(con, s, "Loan", "Car loan")
+    assert build_sheet(con, s, 2026, today=date(2026, 3, 1))["liabilities"]["months"][:2] == [100, 200]
+
+
+@pytest.mark.parametrize("old, new, message", [
+    ("Bank A", "Bank B", "still a line"),                 # not an orphan
+    ("Nothing", None, "no entries"),
+    ("Cash ISA", "Nope", "not a line item"),
+    ("Cash ISA", "Loan", "other side"),                   # an asset's entries onto a liability
+])
+def test_orphan_actions_are_checked(tmp_path, con, old, new, message):
+    s = rename(tmp_path, con, "Cash ISA", "T212 Cash ISA")
+    with pytest.raises(ValueError, match=message):
+        move_orphan(con, s, old, new) if new else delete_orphan(con, s, old)
