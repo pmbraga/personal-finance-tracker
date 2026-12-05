@@ -67,6 +67,27 @@ def monthly_by_group(con, groups, start, end):
     return pd.DataFrame(rows, columns=["month", "group", "kind", "amount"])
 
 
+def month_by_category(con, groups, month):
+    """One row per category with money in it in one month: group, category, kind, amount.
+
+    Same rules as monthly_by_group (transfers and uncategorised left out, spending positive),
+    but split down to categories, for the flow diagram.
+    """
+    categories = {c: g for g, names in groups.items() for c in names}
+    skip = transfer_group(categories)
+    rows = []
+    for category, pence in con.execute(
+            "SELECT category, SUM(amount_pence) FROM transactions "
+            "WHERE category IS NOT NULL AND substr(date, 1, 7) = ? GROUP BY 1", (month,)):
+        group = categories.get(category)
+        if group is None or group == skip or not pence:
+            continue
+        kind = "income" if group == INCOME_GROUP else "expense"
+        rows.append({"group": group, "category": category, "kind": kind,
+                     "amount": (pence if kind == "income" else -pence) / 100})
+    return pd.DataFrame(rows, columns=["group", "category", "kind", "amount"])
+
+
 def shift_month(ym, n):
     """'2026-02' moved by n months: shift_month('2026-02', -3) == '2025-11'."""
     index = int(ym[:4]) * 12 + int(ym[5:]) - 1 + n
