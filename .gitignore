@@ -6,3 +6,6 @@ __pycache__/
 .pytest_cache/
 config/
 frontend/DIAGNOSTICS.ipynb
+backend/ML_INVESTIGATION.ipynb
+.vscode/
+backend/ml/

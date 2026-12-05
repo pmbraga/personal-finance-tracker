@@ -103,7 +103,9 @@ stored in the `balances` table (one row per item per month, stamped with the mon
 business day). `build_sheet()` rolls leaves into subsections, sections and sides, and
 computes net assets and the change against the previous month (January against last
 December). Blank and zero are distinct. Entries whose line was renamed or removed are
-reported as orphans rather than dropped.
+reported as orphans rather than dropped. The Balance Sheet tab can move an orphan's
+entries onto a current line (same side only; months that line already has are left
+alone) or delete them; both back up the database first (`backup_database()`).
 
 ### 5. Dashboard numbers: `backend/metrics.py`
 
@@ -297,6 +299,7 @@ The header shows uncategorised coverage and a "Re-run rules" button.
 | POST   | `/api/recategorise`        | re-run `categorise.py`                               |
 | GET    | `/api/balance_sheet?year=` | the balance sheet as numbers (pence, blanks null)     |
 | PUT    | `/api/balances/{item}/{month}` | `{"value_pence", "quantity", "memo_amount"}`, null value clears |
+| POST   | `/api/orphans/{move,delete}` | `{"item", "to", "year"}`; backs up the database first |
 | GET    | `/api/dashboard?year=&through=` | totals and averages Jan..through, budgets, savings, notes |
 | PUT    | `/api/budgets/{category}` | `{"monthly_pence"}`, Bills only, null clears |
 | GET/POST | `/api/notes` | list / create |

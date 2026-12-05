@@ -210,7 +210,7 @@ a list of line items or to named subsections holding lists.
 
 | Key | Meaning |
 |-----|---------|
-| `name` | Required. Shown in the sheet and used as the key for stored values, so renaming a line orphans its history (the app tells you). |
+| `name` | Required. Shown in the sheet and used as the key for stored values, so renaming a line orphans its history; the Balance Sheet tab lists orphans with **Move** (to the renamed line) and **Delete**, backing up the database first. |
 | `items` | Optional child lines. The parent becomes a computed subtotal. One level only. |
 | `unit` | Optional, e.g. `"shares"`. Adds a quantity sub-row under the line. |
 | `memo_currency` | Optional ISO code. Adds a sub-row for the amount in that currency. Display only. |
@@ -331,6 +331,7 @@ spending negative, income positive.
 | POST  | `/api/recategorise` | re-run categorisation |
 | GET   | `/api/balance_sheet?year=2026` | the balance sheet as numbers; blanks are `null` |
 | PUT   | `/api/balances/{item}/{month}` | body `{"value_pence": 123456, "quantity": null, "memo_amount": null}`; a null value clears the cell |
+| POST  | `/api/orphans/move` or `/api/orphans/delete` | body `{"item": "Cash ISA", "to": "T212 Cash ISA", "year": 2026}` (`to` for move only); backs up the database first. Months the new line already has stay under the old name |
 | GET   | `/api/dashboard?year=2026&through=10` | totals and averages Jan..through, budgets, latest savings, notes |
 | PUT   | `/api/budgets/{category}` | body `{"monthly_pence": 95000}`; Bills categories only; null clears |
 | GET, POST | `/api/notes` | list notes (newest first) / create one with `{"title", "body"}` |
