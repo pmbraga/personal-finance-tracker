@@ -16,11 +16,13 @@ export async function api(url, opts) {
   return r.json();
 }
 export function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2200); }
-export function setCoverage(c) { $('#cov').textContent = `${c.uncategorised.toLocaleString()} of ${c.total.toLocaleString()} transactions uncategorised`; }
+export function setCoverage(c) { $('#cov').textContent = `${c.uncategorised.toLocaleString('en-GB')} of ${c.total.toLocaleString('en-GB')} transactions uncategorised`; }
 
 // a group heading row (data-g="g0") shows or hides the rows that carry its id as a class
 export function toggleGroup(group) {
-  group.closest('table').querySelectorAll('.' + group.dataset.g).forEach(r => r.hidden = !r.hidden);
+  const rows = group.closest('table').querySelectorAll('.' + group.dataset.g);
+  rows.forEach(r => r.hidden = !r.hidden);
+  group.classList.toggle('collapsed', !!rows[0]?.hidden);      // turns the row's caret
 }
 
 export function inlineEdit(td, initial, onSave, onCancel) {      // Enter/blur saves, Escape cancels

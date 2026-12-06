@@ -4,7 +4,7 @@ import { state } from '../../shared/state.js';
 
 // Card order, three per row. Groups not listed here follow in categories.json order.
 const DASH_ORDER = ['Bills', 'Entertainment', 'Income', 'Shopping', 'Transport', 'Food', 'Other', 'Services'];
-const MIN_CARD = 440;                                  // px; narrower and the Bills columns start to crowd
+const MIN_CARD = 440;                                  // px; the two-column cards. Bills (five columns) takes a row of its own
 
 let dashYear, dashThrough, dashData = null, noteId = null, shownNoteId = null, noteTimer, deleteArmed;
 const fmtDate = iso => new Date(iso).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
@@ -18,7 +18,7 @@ function render(d) {
   $('#tiles').innerHTML =
     tile('Income', num(d.income.ytd), range) +
     tile('Expenses', num(d.expenses.ytd), range) +
-    tile('Net cash flow', `<span class="${d.net.ytd < 0 ? 'neg' : 'pos'}">${money(d.net.ytd)}</span>`, range) +
+    tile('Net cash flow', `<span class="${d.net.ytd < 0 ? 'neg' : 'pos'}">${money(d.net.ytd)}</span>`, range, 'lead') +
     tile('Average expenses', num(d.expenses.average), `per month over ${d.through} month${d.through > 1 ? 's' : ''}`) +
     tile('Average discretionary', num(d.discretionary.average), 'per month, excluding bills') +
     tile('Savings', money(d.savings.amount), `to end ${monthName(d.savings.through)}`) +
@@ -39,8 +39,8 @@ function render(d) {
   $('#dashTables').innerHTML = ordered.map(g => {
     const budget = 'expected' in g;
     const colgroup = '<colgroup>' + (budget ? [28, 18, 18, 18, 18] : [44, 28, 28]).map(w => `<col style="width:${w}%">`).join('') + '</colgroup>';
-    return `<div class="card"><h2><span>${esc(g.group)}</span><span class="badge">${g.kind === 'income' ? 'income' : g.fixed ? 'fixed' : 'discretionary'}</span></h2>
-      <div class="wrap"><table>${colgroup}<thead><tr><th>Category</th><th class="n">Total</th><th class="n">Monthly Avg</th>${budget ? '<th class="n">Expected</th><th class="n" title="Expected minus the monthly average: red when spending more than expected">Diff</th>' : ''}</tr></thead>
+    return `<div class="card${budget ? ' wide' : ''}"><h2><span>${esc(g.group)}</span><span class="badge">${g.kind === 'income' ? 'income' : g.fixed ? 'fixed' : 'discretionary'}</span></h2>
+      <div class="wrap"><table>${colgroup}<thead><tr><th>Category</th><th class="n">Total</th><th class="n">Monthly avg</th>${budget ? '<th class="n">Expected</th><th class="n" title="Expected minus the monthly average: red when spending more than expected">Diff</th>' : ''}</tr></thead>
       <tbody>${g.rows.map(r => `<tr><th>${esc(r.category)}</th>${cells(r, budget, true)}</tr>`).join('')}</tbody></table></div>
       <table>${colgroup}<tbody><tr class="total"><th>Total</th>${cells(g, budget, false)}</tr></tbody></table></div>`;
   }).join('');
@@ -52,19 +52,24 @@ function render(d) {
   renderNoteList(d.notes).catch(e => alert(e.message));
 }
 
-function layoutCards() {                               // how many cards fit per row, and centre a short last row
-  const box = $('#dashTables'), cards = box.children, n = cards.length;
-  if (!n) return;
-  const cols = Math.max(1, Math.floor((box.clientWidth + 14) / (MIN_CARD + 14)));
+function layoutCards() {          // how many cards fit per row, a row of its own for a wide card, and centre a short row
+  const box = $('#dashTables'), list = [...box.children];
+  if (!list.length) return;
+  const cols = Math.max(1, Math.floor((box.clientWidth + 16) / (MIN_CARD + 16)));   // 16: the .cards gap
   box.style.setProperty('--cols', cols);
-  for (const c of cards) c.style.gridColumn = '';
-  const rem = n % cols;
-  if (rem) cards[n - rem].style.gridColumn = `${cols - rem + 1} / span 2`;   // first card of the last row
-  for (const c of cards) c.style.minHeight = '';          // cards in the same row share the tallest height,
-  const list = [...cards];                                 // so their total rows line up
-  for (let start = 0; start < n; start += cols) {
-    const row = list.slice(start, start + cols), tallest = Math.max(...row.map(c => c.offsetHeight));
-    for (const c of row) c.style.minHeight = tallest + 'px';
+  const rows = [];
+  let run = [];
+  for (const c of list) {
+    c.style.gridColumn = ''; c.style.minHeight = '';
+    if (c.classList.contains('wide')) { if (run.length) rows.push(run); rows.push([c]); run = []; }
+    else { run.push(c); if (run.length === cols) { rows.push(run); run = []; } }
+  }
+  if (run.length) rows.push(run);
+  for (const row of rows) {
+    if (row[0].classList.contains('wide')) { row[0].style.gridColumn = '1 / -1'; continue; }
+    if (row.length < cols) row[0].style.gridColumn = `${cols - row.length + 1} / span 2`;   // centre a short row
+    const tallest = Math.max(...row.map(c => c.offsetHeight));   // cards in a row share the tallest height,
+    for (const c of row) c.style.minHeight = tallest + 'px';     // so their total rows line up
   }
 }
 
@@ -111,7 +116,7 @@ export function setup() {
     const td = e.target.closest('td.edit');
     if (!td || td.querySelector('input')) return;
     const cat = td.dataset.cat, row = dashData.groups.find(g => 'expected' in g).rows.find(r => r.category === cat);
-    inlineEdit(td, row.expected == null ? '' : (row.expected / 100).toFixed(2), async raw => {
+    inlineEdit(td, row.expected == null ? '' : num(row.expected), async raw => {
       const n = raw === '' ? null : Number(raw);
       if (raw !== '' && !Number.isFinite(n)) throw new Error(`"${raw}" is not a number`);
       await api('/api/budgets/' + encodeURIComponent(cat), {

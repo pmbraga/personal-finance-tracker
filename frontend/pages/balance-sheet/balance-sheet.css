@@ -1,41 +1,102 @@
 /* Balance Sheet tab: subsection headings, holdings under a parent line, quantity / memo sub-rows */
 
 tr.subhead th {
-  font-weight: 600;
-  padding-top: 12px
+  font-weight: 500;
+  color: var(--color-muted);
+  padding-top: var(--space-md);
+  padding-left: var(--space-xl)
 }
 
 tr.child th {
-  padding-left: 44px;
+  padding-left: calc(var(--space-xl) + var(--space-md));
   font-weight: 400
 }
 
+/* quantity and memo-currency lines under a holding: measured values, quieter */
 tr.sub th,
 tr.sub td {
-  color: var(--muted);
-  font-size: 12px;
-  font-style: italic;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
   border-bottom: none
 }
 
 tr.sub th {
-  padding-left: 44px;
+  padding-left: calc(var(--space-xl) + var(--space-md));
   text-align: right;
-  padding-right: 16px
+  padding-right: var(--space-md)
+}
+
+/* a year of months in view without scrolling: a narrower name column (long names wrap),
+   tighter figure cells, and the 8-decimal quantities a step smaller */
+@media (min-width: 60rem) {
+  #bsTable th:first-child {
+    min-width: 184px;
+    max-width: 184px;
+    white-space: normal
+  }
+
+  #bsTable td {
+    padding-inline: var(--space-xs)
+  }
+
+  #bsTable tr.sub td {
+    font-size: var(--text-2xs)
+  }
 }
 
 /* entries for lines no longer in balance_sheet.json, with Move / Delete */
+#bsOrphans {
+  margin-top: var(--space-lg);
+  padding: var(--space-md);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-card);
+  background: var(--color-accent-soft)
+}
+
+#bsOrphans .note {
+  margin-top: 0;
+  max-width: 80ch;
+  color: var(--color-ink-2)
+}
+
 table.orphans {
   width: auto;
-  margin-top: 6px
+  margin-top: var(--space-xs)
 }
 
 table.orphans th,
 table.orphans td {
   border-bottom: none;
-  padding: 4px 12px 4px 0
+  padding: var(--space-2xs) var(--space-sm) var(--space-2xs) 0
 }
 
 table.orphans td.when {
-  color: var(--muted)
+  font-family: var(--font-outlier);
+  color: var(--color-ink-2)
+}
+
+table.orphans td select {
+  margin-right: var(--space-2xs);
+  border-color: var(--color-muted)               /* 3:1 against the amber panel */
+}
+
+@media (max-width: 60rem) {
+  table.orphans,
+  table.orphans tbody,
+  table.orphans tr,
+  table.orphans th,
+  table.orphans td {
+    display: block;
+    white-space: normal
+  }
+
+  table.orphans tr {
+    padding: var(--space-xs) 0;
+    border-top: var(--rule-hair) solid var(--color-rule-2)
+  }
+
+  table.orphans td select {
+    max-width: 100%;
+    margin-bottom: var(--space-2xs)
+  }
 }

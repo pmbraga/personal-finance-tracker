@@ -7,8 +7,12 @@ let bsYear, bsData = null, bsRows = {};      // bsRows: item name -> its row in 
 let deleteArmed = null;                       // the orphan whose Delete was clicked once, waiting for the confirm
 export const currentYear = () => bsYear;
 
-const qty = v => v == null ? '' : Number(v).toLocaleString('en-GB', { maximumFractionDigits: 8 });
-const amt = v => v == null ? '' : Number(v).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fixed = (v, dp) => {                   // en-GB grouping, dp decimals, negatives in brackets like money()
+  const s = Math.abs(v).toLocaleString('en-GB', { minimumFractionDigits: dp, maximumFractionDigits: dp });
+  return v < 0 ? `(${s})` : s;
+};
+const qty = v => v == null ? '' : fixed(Number(v), 8);
+const amt = v => v == null ? '' : fixed(Number(v), 2);
 const bsCells = (months, item, field) => months.map((v, i) => {
   const text = field === 'quantity' ? qty(v) : field === 'memo' ? amt(v) : v == null ? '' : money(v);
   const edit = item ? ` class="n edit" data-item="${esc(item)}" data-m="${i}" data-field="${field || 'value'}"` : ` class="n ${v < 0 ? 'neg' : ''}"`;
@@ -34,7 +38,7 @@ function render(d) {
     h += `<tr class="group"><th>${esc(name)}</th><td colspan="12"></td></tr>`;
     s.sections.forEach(sec => {
       const id = 'b' + g++;
-      h += `<tr class="group" data-g="${id}"><th>▾ ${esc(sec.name)}</th>${bsCells(sec.months)}</tr>`;
+      h += `<tr class="group" data-g="${id}"><th><span class="caret" aria-hidden="true">▾</span>${esc(sec.name)}</th>${bsCells(sec.months)}</tr>`;
       sec.subsections.forEach(sub => {
         if (sub.name) h += `<tr class="subhead ${id}"><th>${esc(sub.name)}</th><td colspan="12"></td></tr>`;
         sub.rows.forEach(r => {
@@ -104,7 +108,7 @@ function editCell(td) {
   const { item, m, field } = td.dataset, row = bsRows[item], i = +m;
   const current = field === 'value' ? row.months[i] : field === 'quantity' ? row.quantity[i] : row.memo[i];
   const inp = document.createElement('input');
-  inp.value = current == null ? '' : field === 'value' ? (current / 100).toFixed(2) : String(current);
+  inp.value = current == null ? '' : field === 'value' ? fixed(current / 100, 2) : field === 'quantity' ? qty(current) : amt(current);
   td.textContent = ''; td.appendChild(inp); inp.focus(); inp.select();
   let done = false;
   const finish = async save => {

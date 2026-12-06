@@ -10,13 +10,35 @@
 }
 
 #budgetTable th:first-child {
-  min-width: 200px
+  min-width: 220px
+}
+
+/* "Category" is a column label like the others, not the sheet's year */
+#budgetTable thead th:first-child {
+  color: var(--color-muted)
 }
 
 #budgetTable td {
   min-width: 150px
 }
 
+/* the target worked out from the one you entered */
 #budgetTable td.derived {
-  color: var(--muted)
+  color: var(--color-muted)
+}
+
+#netIncome {
+  font-family: var(--font-outlier);
+  text-align: right
+}
+
+/* phone: the category column gives way so a whole figure column shows */
+@media (max-width: 40rem) {
+  #budgetTable th:first-child {
+    min-width: 0
+  }
+
+  #budgetTable td {
+    min-width: 0
+  }
 }

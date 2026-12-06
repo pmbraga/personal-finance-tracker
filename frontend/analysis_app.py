@@ -280,7 +280,7 @@ c8.metric("Assets", f"£{assets['total_value'].get(date_selector, 0):,.2f}")
 c9.metric("Liabilitites", f"£{abs(liabilities['total_value'].get(date_selector, 0)):,.2f}")
 c10.metric("Growth to date", f"£{(portfolio_value.loc[date_selector, "total_value"] - portfolio_value.loc[portfolio_value.index[0], "total_value"]):,.2f}")
 c11.metric("Monthly Net contributions", f"£{net_contributions['net_contribution'].get(date_selector, 0):,.2f}")
-c12.metric("Net contributions to date", f"£{net_contributions["net_contribution"].cumsum().get(date_selector, 0):,.2f}")
+c12.metric("Net contributions to date", f"£{net_contributions['net_contribution'].loc[:date_selector].sum():,.2f}")
 
 # ---------------------------------------------------------------------------
 # 1. Treemap of total current investment portfolio

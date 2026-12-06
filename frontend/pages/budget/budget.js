@@ -2,7 +2,7 @@
 import { $, esc, num, money, monthName, JSON_H, api, toast, toggleGroup, inlineEdit } from '../../shared/util.js';
 
 let bStart, bEnd, bMonth, budgetData = null;
-const pct = v => v == null ? '' : `${Number(v).toLocaleString('en-GB', { maximumFractionDigits: 2 })}%`;
+const pct = v => v == null ? '' : `${Number(v).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
 const spend = v => v == null ? '' : v === 0 ? '–' : num(-v);          // spending shown as a plain positive amount
 
 function render(d) {
@@ -23,7 +23,7 @@ function render(d) {
     `<th class="n" title="The difference as a share of the target">Diff %<small>vs target</small></th></tr></thead><tbody>`;
   d.groups.forEach(grp => {
     const id = 'u' + g++;
-    h += `<tr class="group" data-g="${id}"><th>▾ ${esc(grp.group)}</th>${cells(grp, false)}</tr>`;
+    h += `<tr class="group" data-g="${id}"><th><span class="caret" aria-hidden="true">▾</span>${esc(grp.group)}</th>${cells(grp, false)}</tr>`;
     grp.rows.forEach(r => h += `<tr class="cat ${id}"><th>${esc(r.category)}</th>${cells(r, true)}</tr>`);
   });
   h += `<tr class="total"><th>Total</th>${cells(d.total, false)}</tr>`;
@@ -32,7 +32,7 @@ function render(d) {
     h += `<tr class="memo${over ? ' warn' : ''}"><th>${over ? 'Over-allocated' : 'Unallocated (savings)'}</th><td class="n">${u.percent == null ? '' : pct(Math.abs(u.percent))}</td><td class="n">${num(u.target)}</td><td></td><td></td><td></td><td></td></tr>`;
   }
   $('#budgetTable').innerHTML = h + '</tbody>';
-  $('#netIncome').value = d.net_income ? (d.net_income / 100).toFixed(2) : '';
+  $('#netIncome').value = d.net_income ? num(d.net_income) : '';
   $('#bStart').value = d.start; $('#bEnd').value = d.end; $('#bMonth').value = d.month;
 }
 
@@ -69,7 +69,7 @@ export function setup() {
     if (!td || td.querySelector('input')) return;
     const { cat, field } = td.dataset, row = budgetData.groups.flatMap(g => g.rows).find(r => r.category === cat);
     const current = field === 'percent' ? row.percent : row.target == null ? null : row.target / 100;
-    inlineEdit(td, current == null ? '' : field === 'percent' ? String(current) : current.toFixed(2), async raw => {
+    inlineEdit(td, current == null ? '' : field === 'percent' ? Number(current).toFixed(2) : num(row.target), async raw => {
       const n = raw === '' ? null : Number(raw.replace('%', ''));
       if (raw !== '' && !Number.isFinite(n)) throw new Error(`"${raw}" is not a number`);
       const body = field === 'percent' ? { percent: n } : { amount_pence: n == null ? null : Math.round(n * 100) };

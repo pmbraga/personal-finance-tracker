@@ -1,49 +1,118 @@
 /* Dashboard */
+
+/* Headline figures as one surface cut by 1px seams. Net cash flow leads, set large on the left;
+   the rest fill two rows beside it, a column at a time. */
 .tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-  gap: 12px;
-  margin-bottom: 18px
+  grid-template-rows: repeat(2, auto);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--rule-hair);
+  margin-bottom: var(--space-lg);
+  background: var(--color-rule);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-card);
+  overflow: hidden
 }
 
 .tile {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 12px 14px;
-  background: var(--sub)
+  min-width: 0;
+  padding: var(--space-md);
+  background: var(--color-paper-2)
+}
+
+.tile.lead {
+  order: -1;
+  grid-row: span 2;
+  min-width: 280px;
+  padding: var(--space-lg);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-md)
 }
 
 .tile .label {
-  font-size: 12px;
-  color: var(--muted)
+  color: var(--color-muted);
+  font-weight: 500
 }
 
 .tile .value {
-  font-size: 20px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  margin: 4px 0 2px
+  font-family: var(--font-outlier);
+  font-size: var(--text-xl);
+  font-variant-numeric: tabular-nums slashed-zero;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  margin: var(--space-2xs) 0;
+  overflow-wrap: break-word
+}
+
+.tile.lead .value {
+  font-size: var(--text-3xl);
+  letter-spacing: -0.04em;
+  margin: 0
+}
+
+.tile.lead .label {
+  font-size: var(--text-md)
 }
 
 .tile .sub {
-  font-size: 11px;
-  color: var(--muted)
+  font-size: var(--text-xs);
+  color: var(--color-muted)
 }
 
+/* uncategorised spending: still to label, so amber; it takes its column whole */
 .tile.warn {
-  background: var(--warn)
+  grid-row: span 2;
+  background: var(--color-accent-soft)
+}
+
+.tile.warn .label,
+.tile.warn .sub {
+  color: var(--color-ink-2)
+}
+
+@media (max-width: 60rem) {
+  .tiles {
+    grid-auto-flow: row;
+    grid-template-rows: none;
+    grid-template-columns: repeat(2, minmax(0, 1fr))
+  }
+
+  .tile.lead {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    min-width: 0
+  }
+
+  .tile.warn {
+    grid-row: auto;
+    grid-column: 1 / -1
+  }
+}
+
+/* phone: the wide card's five columns scroll sideways inside it rather than overprint */
+@media (max-width: 40rem) {
+  .card.wide {
+    overflow-x: auto
+  }
+
+  .card.wide table {
+    min-width: 42rem
+  }
 }
 
 .dash {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 360px;
-  gap: 20px;
+  gap: var(--space-lg);
   align-items: start
 }
 
 @media (max-width: 960px) {
   .dash {
-    grid-template-columns: 1fr
+    grid-template-columns: minmax(0, 1fr)
   }
 }
 
@@ -52,13 +121,14 @@
 .cards {
   display: grid;
   grid-template-columns: repeat(calc(var(--cols, 2) * 2), minmax(0, 1fr));
-  gap: 14px
+  gap: var(--space-md)
 }
 
 .card {
   grid-column: span 2;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-2);
   overflow: hidden;
   display: flex;
   flex-direction: column
@@ -75,14 +145,23 @@
 
 .card th:first-child {
   overflow: hidden;
-  text-overflow: ellipsis
+  text-overflow: ellipsis;
+  font-weight: 400;
+  color: var(--color-ink-2)
+}
+
+.card thead th:first-child {
+  color: var(--color-muted)
 }
 
 .card h2 {
-  font-size: 13px;
+  max-width: none;
+  font-size: var(--text-md);
+  letter-spacing: -0.01em;
   margin: 0;
-  padding: 8px 12px;
-  background: var(--head);
+  padding: var(--space-sm);
+  color: var(--color-ink);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
   display: flex;
   justify-content: space-between;
   align-items: center
@@ -90,7 +169,7 @@
 
 .card th,
 .card td {
-  padding: 6px 8px
+  padding: var(--space-xs) var(--space-sm)
 }
 
 .card tr:last-child th,
@@ -103,17 +182,25 @@
   border-radius: 0
 }
 
+.card tr.total th {
+  color: var(--color-ink)
+}
+
+/* notes: a dated list, one note open at a time */
 .notes {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 12px;
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-2);
+  padding: var(--space-sm);
   display: flex;
   flex-direction: column;
-  gap: 8px
+  gap: var(--space-xs)
 }
 
 .notes .bar {
-  margin: 0
+  margin: 0;
+  flex-wrap: nowrap;
+  gap: var(--space-xs)
 }
 
 .notes select {
@@ -129,10 +216,10 @@
 .notes textarea {
   min-height: 280px;
   resize: vertical;
-  line-height: 1.5
+  font-size: var(--text-md);
+  line-height: 1.55
 }
 
-.notes input:disabled,
-.notes textarea:disabled {
-  opacity: .5
+#noteMeta {
+  margin: 0
 }

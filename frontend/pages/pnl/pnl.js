@@ -17,7 +17,7 @@ function render(d) {
   let g = 0, h = `<thead><tr><th>${d.year}</th>${MONTHS.map(m => `<th class="n">${m}</th>`).join('')}<th class="n">Year to date</th></tr></thead><tbody>`;
   const section = s => {
     const id = 'g' + g++;
-    h += `<tr class="group" data-g="${id}"><th>▾ ${esc(s.group)}</th>${cells(s.total)}</tr>`;
+    h += `<tr class="group" data-g="${id}"><th><span class="caret" aria-hidden="true">▾</span>${esc(s.group)}</th>${cells(s.total)}</tr>`;
     s.rows.forEach(r => {
       const a = arch.has(r.category);
       h += tr(`cat ${id}${a ? ' archived' : ''}`, r.category, r, r.category, archBtn('pnl', r.category, a));
@@ -26,16 +26,16 @@ function render(d) {
   const T = d.totals, exp = d.sections.filter(s => s.kind === 'expense');
   d.sections.filter(s => s.kind === 'income').forEach(section);
   exp.filter(s => s.fixed).forEach(section);
-  h += tr('total', 'Total Fixed Expenses', T.fixed);
+  h += tr('total', 'Total fixed expenses', T.fixed);
   exp.filter(s => !s.fixed).forEach(section);
-  h += tr('total', 'Total Discretionary Expenses', T.discretionary);
-  h += tr('total', 'Total Expenses', T.expenses);
-  h += tr('total', 'Net cash flow (income + expenses)', T.net);
+  h += tr('total', 'Total discretionary expenses', T.discretionary);
+  h += tr('total', 'Total expenses', T.expenses);
+  h += tr('total', 'Net cash flow', T.net, undefined, '<span class="aside"> (income + expenses)</span>');
   // Everything below is shown for checking only and is NOT included in any total above
   h += `<tr class="sep"><th colspan="14">Not included in the totals above</th></tr>`;
   h += tr('warn', 'Uncategorised (still to label)', T.uncategorised, NONE);
   if (T.unrecognised.total !== 0) h += tr('warn', 'Category not in categories.json', T.unrecognised);
-  h += tr('memo', 'Transfers between accounts (should be near zero)', T.transfers);
+  h += tr('memo', 'Transfers between accounts', T.transfers, undefined, '<span class="aside"> (should be near zero)</span>');
   $('#pnlTable').innerHTML = h + '</tbody>';
   syncArchived('#pnlTable', '#pnlShowArch');
 }

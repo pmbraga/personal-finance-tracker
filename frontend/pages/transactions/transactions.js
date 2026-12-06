@@ -1,11 +1,11 @@
 /* Transactions tab: search, filter and label transactions one page at a time. */
-import { $, esc, num, NONE, JSON_H, api, toast, setCoverage } from '../../shared/util.js';
+import { $, esc, money, NONE, JSON_H, api, toast, setCoverage } from '../../shared/util.js';
 import { state, showTab } from '../../shared/state.js';
 
 // Account keys are lower-case in the database; show them tidily. Add overrides here as needed.
 const ACCOUNT_NAMES = { amex: 'Amex', trading212: 'Trading 212' };
 const accountName = a => ACCOUNT_NAMES[a] || a.charAt(0).toUpperCase() + a.slice(1);
-const SOURCE_NAMES = { manual: 'manual', transfer: 'transfer', rule: 'rule', bank_map: 'bank' };
+const SOURCE_NAMES = { manual: 'manual', transfer: 'transfer', rule: 'rule', bank_map: 'bank', ml: 'ml' };
 const sourceName = s => SOURCE_NAMES[s] || s || '–';
 
 const T = { search: '', account: '', month: '', category: '', sort: 'date_desc', offset: 0, limit: 100 };
@@ -18,17 +18,17 @@ export async function load() {
 <tr data-id="${esc(r.txn_id)}">
   <td>${esc(r.date)}</td><td>${esc(accountName(r.account))}</td>
   <td class="desc" title="${esc(r.misc || '')}">${esc(r.description)}</td>
-  <td class="n ${r.amount_pence < 0 ? 'neg' : 'pos'}">${r.amount_pence < 0 ? '-' : ''}${num(r.amount_pence)}</td>
+  <td class="n ${r.amount_pence < 0 ? 'neg' : 'pos'}">${money(r.amount_pence)}</td>
   <td><select class="cat ${r.category ? '' : 'empty'}" data-v="${esc(r.category || '')}">${catOptions}</select></td>
   <td><span class="badge ${r.source || ''}">${esc(sourceName(r.source))}</span></td>
-</tr>`).join('') || '<tr><td colspan="6" style="padding:16px;color:var(--muted)">No transactions match.</td></tr>';
+</tr>`).join('') || '<tr><td colspan="6" class="empty">No transactions match</td></tr>';
   document.querySelectorAll('#txBody select.cat').forEach(s => {
     if (s.dataset.v && ![...s.options].some(o => o.value === s.dataset.v))
       s.add(new Option(s.dataset.v + ' (not in categories.json)', s.dataset.v));
     s.value = s.dataset.v;
   });
   const from = d.total ? T.offset + 1 : 0, to = T.offset + d.rows.length;
-  $('#pageInfo').textContent = `${from}–${to} of ${d.total.toLocaleString()}`;
+  $('#pageInfo').textContent = `${from}–${to} of ${d.total.toLocaleString('en-GB')}`;
   $('#prev').disabled = T.offset === 0; $('#next').disabled = to >= d.total;
 }
 export const show = load;
