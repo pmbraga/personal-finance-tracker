@@ -16,3 +16,8 @@ yfinance>=1.8.0
 
 # Excel export
 openpyxl>=3.1
+
+# ML Classifier
+scikit-learn>=1.9.1
+sentence-transformers>=6.3.0
+joblib>=1.6.0
