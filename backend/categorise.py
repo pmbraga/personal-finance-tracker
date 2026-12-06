@@ -11,7 +11,9 @@ HOW A CATEGORY IS CHOSEN (the first one that applies wins)
     2. transfer   the same money leaving one account and arriving in another
     3. rule       a rule in rules.json
     4. bank_map   the bank's own category, translated by bank_category_map.json
-    5. (nothing)  left empty, for you to review
+    5. ml         a machine-learning model's guess, if one is linked in ML_MODEL below
+                  and it is at least ML_MIN_CONFIDENCE sure
+    6. (nothing)  left empty, for you to review
 
 Everything except manual categories is recalculated on every run, so editing a rule
 and re-running is always safe.
@@ -44,11 +46,13 @@ import difflib
 import json
 import re
 import sqlite3
+import sys
 from collections import defaultdict
 from datetime import date
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]      # the personal-finance-tracker/ folder
+BACKEND_DIR = Path(__file__).resolve().parent
 DB_FILE = PROJECT_ROOT / "data" / "database" / "transaction_db.db"
 CONFIG_DIR = PROJECT_ROOT / "config"
 CATEGORIES_FILE = CONFIG_DIR / "categories.json"
@@ -59,6 +63,11 @@ TRANSFER_CATEGORY = "Between accounts"   # given to automatically detected trans
                                          # in categories.json is fine; its group is excluded from spending)
 TRANSFER_WINDOW_DAYS = 4                 # how far apart the two halves of a transfer may be
 
+# The machine-learning model used last. Train and compare models with ml/ml_categoriser.py, then
+# paste the path of the one you pick here (relative to the project folder). None = no ML step.
+ML_MODEL = "/Users/pedrobraga/Documents/personal-finance-tracker/data/ml_models/2026-12-06_152303/tf_idf__gradient_boosted_tree.joblib"
+ML_MIN_CONFIDENCE = 0.6                  # below this the transaction stays uncategorised for you to review
+
 # Columns this script adds to the transactions table (db_builder.py doesn't need to know)
 NEW_COLUMNS = {"merchant": "TEXT", "category_source": "TEXT", "matched_rule": "TEXT"}
 
@@ -67,7 +76,7 @@ PREFIXES = ["CARD PAYMENT TO ", "DIRECT DEBIT TO ", "PAYMENT TO ", "SQ ", "SUMUP
             "ZETTLE ", "PAYPAL ", "PP ", "SP ", "CRV ", "IZ ", "TST "]
 
 RULE_KEYS = {"pattern", "category", "account", "direction", "min_amount", "max_amount"}
-SOURCES = ["manual", "transfer", "rule", "bank_map", "uncategorised"]
+SOURCES = ["manual", "transfer", "rule", "bank_map", "ml", "uncategorised"]
 
 
 # ---------------------------------------------------------------------------
@@ -340,14 +349,60 @@ def list_bank_categories(db_file=DB_FILE, categories_file=CATEGORIES_FILE, bank_
 
 
 # ---------------------------------------------------------------------------
+# Step 5: the machine-learning model (see ml/ml_categoriser.py)
+# ---------------------------------------------------------------------------
+_loaded = {}     # path -> (modified time, saved model), so the server doesn't reload it on every run
+
+
+def load_ml_model(path):
+    """The dict ml_categoriser.py saved: {"model": pipeline, "name": ..., scores...}."""
+    path = Path(path)
+    if not path.is_absolute():
+        path = PROJECT_ROOT / path
+    if not path.exists():
+        raise FileNotFoundError(f"ML_MODEL {path} not found. Run ml/ml_categoriser.py, then link one of its models.")
+    stamp = path.stat().st_mtime
+    if path not in _loaded or _loaded[path][0] != stamp:
+        import joblib                              # only needed once a model is linked
+        if str(BACKEND_DIR) not in sys.path:
+            sys.path.insert(0, str(BACKEND_DIR))   # a model may need ml.features to load
+        _loaded[path] = (stamp, joblib.load(path))
+    return _loaded[path][1]
+
+
+def apply_ml(con, saved, categories, min_confidence=ML_MIN_CONFIDENCE):
+    """Give each still-uncategorised transaction the model's category, if it is sure enough and
+    the category is still in categories.json. matched_rule records the model and its confidence."""
+    rows = con.execute("SELECT txn_id, description FROM transactions "
+                       "WHERE category IS NULL AND description IS NOT NULL").fetchall()
+    if not rows:
+        return
+    model, texts = saved["model"], [d for _, d in rows]
+    guesses = model.predict(texts)
+    sure = model.predict_proba(texts).max(axis=1) if hasattr(model, "predict_proba") else [None] * len(rows)
+    updates = []
+    for (txn_id, _), guess, p in zip(rows, guesses, sure):
+        category = find_category(guess, categories)
+        if category is None or (p is not None and p < min_confidence):
+            continue
+        shown = saved.get("name", "ml") + (f" ({p:.2f})" if p is not None else "")
+        updates.append((category, shown, txn_id))
+    con.executemany("UPDATE transactions SET category = ?, category_source = 'ml', "
+                    "matched_rule = ? WHERE txn_id = ?", updates)
+
+
+# ---------------------------------------------------------------------------
 # The run: apply everything in priority order, then report
 # ---------------------------------------------------------------------------
 def run(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULES_FILE,
-        bank_map_file=BANK_MAP_FILE, verbose=True):
+        bank_map_file=BANK_MAP_FILE, verbose=True, ml_model=None, ml_min_confidence=None):
+    """ml_model / ml_min_confidence default to ML_MODEL / ML_MIN_CONFIDENCE above."""
     categories = load_categories(categories_file)
     transfer_category(categories)                        # problems in the files stop us here,
     rules = load_rules(rules_file, categories)           # before anything in the database changes
     bank_map = load_bank_map(bank_map_file, categories)
+    ml_model = ml_model or ML_MODEL
+    saved = load_ml_model(ml_model) if ml_model else None
     if not Path(db_file).exists():
         raise FileNotFoundError(f"{db_file} not found. Run db_builder.py first.")
 
@@ -363,6 +418,9 @@ def run(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULES_FILE,
             pairs, ambiguous = apply_transfers(con, categories)
             apply_rules(con, rules)
             apply_bank_map(con, bank_map)
+            if saved:
+                apply_ml(con, saved, categories,
+                         ML_MIN_CONFIDENCE if ml_min_confidence is None else ml_min_confidence)
         stats = summarise(con, categories, pairs, ambiguous)
         if verbose:
             report(con, categories, stats)

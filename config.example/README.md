@@ -35,7 +35,7 @@ A line item is an object with:
 
 | Key | Meaning |
 |-----|---------|
-| `name` | Required. Shown in the sheet and used as the key for stored values, so renaming it orphans old entries. |
+| `name` | Required. Shown in the sheet and used as the key for stored values, so renaming it orphans old entries. Move them onto the new name (or delete them) from the list under the Balance Sheet tab. |
 | `items` | Optional. Child items. The parent becomes a computed subtotal and has no value of its own. One level only. |
 | `unit` | Optional, e.g. `"shares"`. Adds a quantity sub-row under the item. |
 | `memo_currency` | Optional ISO code, e.g. `"EUR"`. Adds a sub-row for the amount in that currency. Display only; totals use the GBP value. |
