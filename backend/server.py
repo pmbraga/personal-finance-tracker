@@ -59,7 +59,7 @@ import metrics
 from io import BytesIO
 from archived import ARCHIVED_FILE
 from balance_sheet import SHEET_FILE
-from import_lablels import backup_database
+from import_labels import backup_database
 from categorise import (BANK_MAP_FILE, CATEGORIES_FILE, DB_FILE, PROJECT_ROOT, RULES_FILE,
                         clean_merchant, ensure_schema, find_category, load_categories, set_manual)
 
