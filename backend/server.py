@@ -45,6 +45,8 @@ from datetime import date
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
+import threading
+import webbrowser
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
@@ -126,6 +128,9 @@ class NetIncomeUpdate(BaseModel):
 class TargetUpdate(BaseModel):
     percent: Optional[float] = None      # a share of net income ...
     amount_pence: Optional[int] = None   # ... or a fixed amount; both null = no target
+
+def _open_browser():
+    webbrowser.open("http://127.0.0.1:8000")
 
 
 def create_app(db_file=DB_FILE, categories_file=CATEGORIES_FILE, rules_file=RULES_FILE,
@@ -476,7 +481,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not args.no_analysis:
         start_analysis()
-    print("Open http://127.0.0.1:8000 in your browser (Ctrl+C to stop)")
+
+    threading.Timer(1, _open_browser).start()  
+    print("If the page does not open automatically, \nopen http://127.0.0.1:8000 in your browser (Ctrl+C to stop)")
     if args.dev:
         os.environ["FINANCE_DEV"] = "1"       # read by the restarted server process above
         here = str(Path(__file__).resolve().parent)
